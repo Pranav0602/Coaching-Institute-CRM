@@ -34,3 +34,37 @@ class IngestionJobSerializer(serializers.ModelSerializer):
     class Meta:
         model = IngestionJob
         fields = '__all__'
+
+
+class RagCitationSerializer(serializers.Serializer):
+    chunk_id = serializers.CharField()
+    title = serializers.CharField()
+    category = serializers.CharField()
+    excerpt = serializers.CharField()
+    score = serializers.FloatField()
+
+
+class RagQueryResponseSerializer(serializers.Serializer):
+    query = serializers.CharField()
+    answer = serializers.CharField()
+    confidence = serializers.FloatField()
+    response_time_ms = serializers.IntegerField()
+    citations = RagCitationSerializer(many=True)
+    suggested_questions = serializers.ListField(child=serializers.CharField())
+
+
+class RagStatsResponseSerializer(serializers.Serializer):
+    documents_count = serializers.IntegerField()
+    chunks_count = serializers.IntegerField()
+    queries_served = serializers.IntegerField()
+    status = serializers.CharField()
+
+
+class DocumentTextExtractionRequestSerializer(serializers.Serializer):
+    file = serializers.FileField()
+
+
+class DocumentTextExtractionResponseSerializer(serializers.Serializer):
+    file_name = serializers.CharField(allow_null=True)
+    text = serializers.CharField()
+    file_url = serializers.CharField(allow_null=True)

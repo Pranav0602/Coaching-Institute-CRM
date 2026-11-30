@@ -193,6 +193,58 @@ class LoginResponseSerializer(serializers.Serializer):
     refresh_expires_in = serializers.IntegerField()
 
 
+class ApiErrorSerializer(serializers.Serializer):
+    """Standard error envelope produced by `institute_crm.renderers.custom_exception_handler`."""
+
+    success = serializers.BooleanField(default=False)
+    message = serializers.CharField()
+    errors = serializers.DictField(required=False)
+    code = serializers.CharField(required=False)
+    status_code = serializers.IntegerField()
+
+
+class TokenRefreshRequestSerializer(serializers.Serializer):
+    refresh = serializers.CharField()
+
+
+class TokenRefreshResponseSerializer(serializers.Serializer):
+    access = serializers.CharField()
+    refresh = serializers.CharField()
+    access_expires_in = serializers.IntegerField()
+    refresh_expires_in = serializers.IntegerField()
+
+
+class LogoutSerializer(serializers.Serializer):
+    # Best-effort: a missing/malformed refresh token still results in success.
+    refresh = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+
+
+class LogoutResponseSerializer(serializers.Serializer):
+    message = serializers.CharField()
+
+
+class ChangePasswordResponseSerializer(serializers.Serializer):
+    message = serializers.CharField()
+    reauthentication_required = serializers.BooleanField()
+
+
+class ForgotPasswordResponseSerializer(serializers.Serializer):
+    message = serializers.CharField()
+    # Only ever exposed in local development; absent in production.
+    demo_otp = serializers.CharField(required=False)
+
+
+class ResetPasswordResponseSerializer(serializers.Serializer):
+    message = serializers.CharField()
+
+
+class UserMeSerializer(UserSerializer):
+    password_age_days = serializers.IntegerField(allow_null=True)
+
+    class Meta(UserSerializer.Meta):
+        fields = [*UserSerializer.Meta.fields, "password_age_days"]
+
+
 class ForgotPasswordSerializer(serializers.Serializer):
     email_or_username = serializers.CharField()
 

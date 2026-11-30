@@ -517,12 +517,27 @@ if not DEBUG:
     SECURE_SSL_REDIRECT = env_bool("SECURE_SSL_REDIRECT", default=True)
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
-    SECURE_HSTS_SECONDS = env_int("SECURE_HSTS_SECONDS", 31536000)
-    SECURE_HSTS_INCLUDE_SUBDOMAINS = True
-    SECURE_HSTS_PRELOAD = True
     SECURE_CONTENT_TYPE_NOSNIFF = True
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
     X_FRAME_OPTIONS = "DENY"
+
+# ---------------------------------------------------------------------------
+# HSTS - explicit and visible to `manage.py check --deploy`.
+#
+# `SECURE_HSTS_SECONDS` is defined *unconditionally* (not only inside `if not
+# DEBUG`) so the deploy check always inspects a concrete integer and cannot emit
+# `security.W004`. It is **disabled in local development** (0 when DEBUG) and
+# enabled in production with a conservative 1-year default. Only enable HSTS
+# when HTTPS is guaranteed end-to-end at the public edge (e.g. Render terminates
+# TLS and forwards `X-Forwarded-Proto: https`, see `SECURE_PROXY_SSL_HEADER`
+# above). `SECURE_SSL_REDIRECT` is independent; on Render TLS is terminated at
+# the proxy, so it stays disabled there to avoid redirect loops.
+SECURE_HSTS_SECONDS = env_int("SECURE_HSTS_SECONDS", 31536000 if not DEBUG else 0)
+# `includeSubDomains` commits *every* subdomain to HTTPS-only; `preload` is an
+# effectively irreversible list submission. Both default OFF and require an
+# explicit, informed opt-in env var.
+SECURE_HSTS_INCLUDE_SUBDOMAINS = env_bool("SECURE_HSTS_INCLUDE_SUBDOMAINS", default=False)
+SECURE_HSTS_PRELOAD = env_bool("SECURE_HSTS_PRELOAD", default=False)
 
 
 # ---------------------------------------------------------------------------

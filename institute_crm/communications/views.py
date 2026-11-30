@@ -31,6 +31,7 @@ from communications.serializers import (
     WhatsAppTemplateSerializer,
 )
 from communications.services import CommunicationService
+from drf_spectacular.utils import extend_schema, extend_schema_view
 
 
 class AnnouncementViewSet(viewsets.ModelViewSet):
@@ -51,6 +52,9 @@ class AnnouncementViewSet(viewsets.ModelViewSet):
 class NotificationViewSet(viewsets.ModelViewSet):
     serializer_class = NotificationSerializer
     permission_classes = [IsAuthenticated]
+    # `id` path parameter is a UUID; `get_queryset()` needs `self.request.user`,
+    # so provide the model queryset for schema inference.
+    queryset = Notification.objects.all()
 
     def get_queryset(self):
         unread_only = self.request.query_params.get('unread') in ['1', 'true', 'True']
@@ -115,6 +119,9 @@ class DeviceTokenViewSet(viewsets.ReadOnlyModelViewSet):
 
     serializer_class = DeviceTokenSerializer
     permission_classes = [IsAuthenticated]
+    # `id` path parameter is a UUID; `get_queryset()` needs `self.request.user`,
+    # so provide the model queryset for schema inference.
+    queryset = DeviceToken.objects.all()
 
     def get_queryset(self):
         return CommunicationService.filter_device_tokens(self.request.user)
@@ -187,11 +194,23 @@ class DeviceTokenViewSet(viewsets.ReadOnlyModelViewSet):
 class TemplateListView(APIView):
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(responses=WhatsAppTemplateSerializer(many=True))
     def get(self, request):
         templates = WhatsAppTemplate.objects.filter(is_active=True, is_deleted=False).order_by('template_key')
         return Response(WhatsAppTemplateSerializer(templates, many=True).data)
 
 
+@extend_schema_view(
+    get=extend_schema(responses=WhatsAppPreferenceSerializer),
+    put=extend_schema(
+        request=WhatsAppPreferenceSerializer,
+        responses=WhatsAppPreferenceSerializer,
+    ),
+    patch=extend_schema(
+        request=WhatsAppPreferenceSerializer,
+        responses=WhatsAppPreferenceSerializer,
+    ),
+)
 class WhatsAppPreferenceView(APIView):
     permission_classes = [IsAuthenticated]
 

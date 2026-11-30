@@ -19,13 +19,29 @@ from __future__ import annotations
 import logging
 
 from django.conf import settings
-from rest_framework import status
+from drf_spectacular.utils import extend_schema
+from rest_framework import serializers, status
 from rest_framework.permissions import AllowAny
 from rest_framework.renderers import JSONRenderer
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 logger = logging.getLogger("institute_crm")
+
+
+class HealthResponseSerializer(serializers.Serializer):
+    status = serializers.CharField()
+
+
+class ReadinessChecksSerializer(serializers.Serializer):
+    database = serializers.CharField()
+    rag_enabled = serializers.BooleanField()
+
+
+class ReadinessResponseSerializer(serializers.Serializer):
+    status = serializers.CharField()
+    checks = ReadinessChecksSerializer()
+    failures = serializers.ListField(child=serializers.CharField(), required=False)
 
 
 class HealthView(APIView):
@@ -36,6 +52,7 @@ class HealthView(APIView):
     # Plain JSON, not the standard envelope: probes parse a fixed shape.
     renderer_classes = [JSONRenderer]
 
+    @extend_schema(responses=HealthResponseSerializer)
     def get(self, request):
         return Response({"status": "ok"})
 
@@ -47,6 +64,12 @@ class ReadinessView(APIView):
     authentication_classes: list = []
     renderer_classes = [JSONRenderer]
 
+    @extend_schema(
+        responses={
+            status.HTTP_200_OK: ReadinessResponseSerializer,
+            status.HTTP_503_SERVICE_UNAVAILABLE: ReadinessResponseSerializer,
+        }
+    )
     def get(self, request):
         from institute_crm.checks import run_readiness_checks
 

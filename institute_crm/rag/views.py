@@ -10,13 +10,16 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 
 from rag.models import KnowledgeDocument, IngestionJob, RagQueryAudit
 from rag.serializers import (
-    KnowledgeDocumentSerializer, RagQueryInputSerializer, 
-    RagQueryAuditSerializer, IngestionJobSerializer
+    KnowledgeDocumentSerializer, RagQueryInputSerializer,
+    RagQueryAuditSerializer, IngestionJobSerializer,
+    RagQueryResponseSerializer, RagStatsResponseSerializer,
+    DocumentTextExtractionRequestSerializer, DocumentTextExtractionResponseSerializer,
 )
 from rag.services import IngestionService, GenerationService
 from accounts.permissions import IsBranchAdmin, IsAdminOrCounselorReadOnly
 from accounts.models import Role
 from django.db.models import Q
+from drf_spectacular.utils import extend_schema
 
 
 class RagQueryView(APIView):
@@ -26,6 +29,10 @@ class RagQueryView(APIView):
     """
     permission_classes = [AllowAny]
 
+    @extend_schema(
+        request=RagQueryInputSerializer,
+        responses=RagQueryResponseSerializer,
+    )
     def post(self, request):
         serializer = RagQueryInputSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -46,6 +53,10 @@ class IngestionTriggerView(APIView):
     """
     permission_classes = [IsAuthenticated, IsBranchAdmin]
 
+    @extend_schema(
+        request=None,
+        responses={status.HTTP_202_ACCEPTED: IngestionJobSerializer},
+    )
     def post(self, request):
         job = IngestionService.sync_academic_catalogue()
         return Response(IngestionJobSerializer(job).data, status=status.HTTP_202_ACCEPTED)
@@ -105,6 +116,14 @@ class DocumentTextExtractionView(APIView):
     permission_classes = [IsAuthenticated, IsAdminOrCounselorReadOnly]
     MAX_FILE_BYTES = 10 * 1024 * 1024
 
+    @extend_schema(
+        request={"multipart/form-data": DocumentTextExtractionRequestSerializer},
+        responses={
+            status.HTTP_200_OK: DocumentTextExtractionResponseSerializer,
+            status.HTTP_400_BAD_REQUEST: None,
+            status.HTTP_422_UNPROCESSABLE_ENTITY: None,
+        },
+    )
     def post(self, request):
         upload = request.FILES.get('file')
         if not upload:
@@ -122,8 +141,8 @@ class DocumentTextExtractionView(APIView):
                 text = upload.read().decode('utf-8', errors='replace')
             else:
                 return Response({'detail': 'Unsupported file type. Use .pdf, .docx, .txt, .md or .csv.'}, status=status.HTTP_400_BAD_REQUEST)
-        except Exception as exc:
-            return Response({'detail': f'Could not extract text: {exc}'}, status=status.HTTP_422_UNPROCESSABLE_ENTITY)
+        except Exception:
+            return Response({'detail': 'Could not extract text.'}, status=status.HTTP_422_UNPROCESSABLE_ENTITY)
 
         text = (text or '').strip()
         if not text:
@@ -167,6 +186,7 @@ class RagStatsView(APIView):
     """
     permission_classes = [IsAuthenticated, IsBranchAdmin]
 
+    @extend_schema(responses=RagStatsResponseSerializer)
     def get(self, request):
         from rag.models import DocumentChunk
         doc_count = KnowledgeDocument.objects.filter(is_deleted=False).count()

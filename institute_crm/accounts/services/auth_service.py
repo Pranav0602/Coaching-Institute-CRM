@@ -519,6 +519,17 @@ class AuthService:
                 "New password is required.",
                 field_errors={"new_password": ["This field is required."]},
             )
+        # SECURITY: a fixed demo OTP must never be accepted in production. The
+        # placeholder `DEMO_OTP` is only ever valid in local development; a real
+        # single-use, expiring token delivered out-of-band is required in
+        # production. Without that infrastructure, production reset is rejected
+        # rather than allowing an unauthenticated account takeover.
+        if not settings.DEBUG:
+            raise ValidationFailed(
+                "Invalid or expired verification code.",
+                code="invalid_otp",
+                field_errors={"otp": ["Invalid or expired verification code."]},
+            )
         if not otp or otp != DEMO_OTP:
             raise ValidationFailed(
                 "Invalid or expired verification code.",

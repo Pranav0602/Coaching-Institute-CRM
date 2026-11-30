@@ -74,3 +74,7 @@ services:
         value: false # Django JWT auth only; no Cognito/LocalStack container needed
       - key: SECURE_SSL_REDIRECT
         value: false  # Render terminates TLS at proxy; set true only if you handle X-Forwarded-Proto correctly
+      # HSTS: explicit 1-year max-age; keep includeSubDomains/preload OFF unless
+      # every subdomain is HTTPS-ready and the domain owner opts in.
+      - key: SECURE_HSTS_SECONDS
+        value: "31536000"

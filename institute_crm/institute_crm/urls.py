@@ -15,20 +15,34 @@ from communications.views import WhatsAppPreferenceView
 from django.http import JsonResponse
 
 
+_ROOT_PAYLOAD = {
+    "service": "Coaching Institute CRM API",
+    "status": "ok",
+    "message": "Backend is running. See /api/docs/ for API documentation.",
+    "health": "/healthz/",
+    "ready": "/readyz/",
+    "docs": "/api/docs/",
+    "schema": "/api/schema/",
+    "admin": "/admin/",
+}
+
+
 def _root_view(request):
-    """Landing for https://coaching-institute-crm.onrender.com/ — avoids 404 on empty path."""
-    return JsonResponse(
-        {
-            "service": "Coaching Institute CRM API",
-            "status": "ok",
-            "message": "Backend is running. See /api/docs/ for API documentation.",
-            "health": "/healthz/",
-            "ready": "/readyz/",
-            "docs": "/api/docs/",
-            "schema": "/api/schema/",
-            "admin": "/admin/",
-        }
-    )
+    """Landing for https://coaching-institute-crm.onrender.com/ — avoids 404 on empty path.
+
+    ``HEAD`` returns no body while preserving valid response headers (status,
+    Content-Type); ``GET`` is unchanged. Gunicorn otherwise logs a warning that
+    a body was produced for a HEAD response and discards it. (Render's health
+    probe sends ``HEAD /``.)
+    """
+    response = JsonResponse(_ROOT_PAYLOAD)
+    if request.method == "HEAD":
+        # No body for HEAD, but preserve valid headers. `Content-Length` reflects
+        # the equivalent GET body size (RFC 9110); `Content-Type` is retained.
+        original_length = response.headers.get("Content-Length", str(len(response.content)))
+        response.content = b""
+        response["Content-Length"] = original_length
+    return response
 
 
 urlpatterns = [

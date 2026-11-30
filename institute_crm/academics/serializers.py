@@ -12,6 +12,7 @@ What is left here is deliberately narrow: field selection, read-only display nam
 kind of shape validation that a client can fix by changing its request.
 """
 from rest_framework import serializers
+from drf_spectacular.utils import extend_schema_field
 
 from academics.models import (
     Attendance,
@@ -67,11 +68,19 @@ class CourseSerializer(serializers.ModelSerializer):
             "batch_count",
         ]
 
-    def get_subject_count(self, obj):
+    def get_subject_count(self, obj) -> int | None:
         return _annotated(obj, "subject_count")
 
-    def get_batch_count(self, obj):
+    def get_batch_count(self, obj) -> int | None:
         return _annotated(obj, "batch_count")
+
+
+class TeacherDetailSerializer(serializers.Serializer):
+    """Shape of `BatchSerializer.teacher_details` (read-only, not a separate model)."""
+
+    id = serializers.CharField()
+    name = serializers.CharField()
+    email = serializers.CharField()
 
 
 class BatchSerializer(serializers.ModelSerializer):
@@ -114,16 +123,17 @@ class BatchSerializer(serializers.ModelSerializer):
             "branch": {"required": False},
         }
 
-    def get_enrolled_count(self, obj):
+    def get_enrolled_count(self, obj) -> int | None:
         return _annotated(obj, "enrolled_count")
 
-    def get_seats_available(self, obj):
+    def get_seats_available(self, obj) -> int | None:
         enrolled = _annotated(obj, "enrolled_count")
         if enrolled is None:
             return None
         return max(obj.max_capacity - enrolled, 0)
 
-    def get_teacher_details(self, obj):
+    @extend_schema_field(TeacherDetailSerializer(many=True))
+    def get_teacher_details(self, obj) -> list:
         teachers = getattr(obj, "teachers", None)
         if teachers is None:
             return []
@@ -212,17 +222,17 @@ class CourseEnrolmentSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("Every software name must be a string.")
         return [item.strip() for item in value if item and item.strip()]
 
-    def get_reg_no(self, obj):
+    def get_reg_no(self, obj) -> str | None:
         profile = self._profile(obj)
         return getattr(profile, "reg_no", None)
 
-    def get_phone(self, obj):
+    def get_phone(self, obj) -> str | None:
         return obj.student.phone
 
-    def get_mobile(self, obj):
+    def get_mobile(self, obj) -> str | None:
         return obj.student.phone
 
-    def get_secondary_phone(self, obj):
+    def get_secondary_phone(self, obj) -> str | None:
         profile = self._profile(obj)
         return getattr(profile, "secondary_phone", None)
 

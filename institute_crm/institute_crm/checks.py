@@ -267,22 +267,25 @@ def check_unapplied_migrations(app_configs, **kwargs) -> list[CheckMessage]:
     try:
         connection = connections["default"]
         executor = MigrationExecutor(connection)
-        # `migration_plan` returns the migrations that would still be applied.
-        plan = executor.migration_plan(executor.loader.project_state(nodes=None, at_end=True))
+        executor.loader.check_consistent_history(connection)
+        # `migration_plan` returns `(migration, backwards)`; we only care about
+        # migrations that would still be applied (forwards) targeting every leaf.
+        plan = executor.migration_plan(executor.loader.graph.leaf_nodes())
+        unapplied = [migration for migration, backwards in plan if not backwards]
     except OperationalError:
         # Database unreachable: reported by other checks / readiness, not here.
         return []
     except Exception:  # pragma: no cover - defensive
         logger.warning("Could not compute migration plan.", exc_info=True)
         return []
-    if not plan:
+    if not unapplied:
         return []
     # Show at most a handful of labels so the deploy log stays readable.
-    labels = ", ".join(f"{app}.{name}" for app, name in [m.migration for m in plan[:5]])
-    suffix = f" (+{len(plan) - 5} more)" if len(plan) > 5 else ""
+    labels = ", ".join(f"{m.app_label}.{m.name}" for m in unapplied[:5])
+    suffix = f" (+{len(unapplied) - 5} more)" if len(unapplied) > 5 else ""
     return [
         Error(
-            f"{len(plan)} unapplied migration(s) detected ({labels}{suffix}); "
+            f"{len(unapplied)} unapplied migration(s) detected ({labels}{suffix}); "
             "the database schema is behind the code and affected endpoints will 500.",
             hint="Run `python manage.py migrate --noinput` against the same database "
             "the service uses, then re-run `manage.py showmigrations --plan`. "

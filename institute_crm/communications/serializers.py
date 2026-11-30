@@ -1,4 +1,5 @@
 from rest_framework import serializers
+from drf_spectacular.utils import extend_schema_field
 from communications.models import (
     Announcement,
     DeviceToken,
@@ -30,18 +31,19 @@ class NotificationSerializer(serializers.ModelSerializer):
             'title', 'message', 'channel', 'is_read', 'campaign_id', 'created_at',
         ]
 
-    def get_sender_name(self, obj):
+    def get_sender_name(self, obj) -> str | None:
         sender = getattr(obj, 'sender', None)
         if sender is None:
             return None
         full = sender.get_full_name() if hasattr(sender, 'get_full_name') else ''
         return full or getattr(sender, 'username', None)
 
-    def get_batch_name(self, obj):
+    def get_batch_name(self, obj) -> str | None:
         batch = getattr(obj, 'batch', None)
         return getattr(batch, 'name', None) if batch else None
 
-    def get_batch_id(self, obj):
+    @extend_schema_field({"type": "string", "format": "uuid", "nullable": True})
+    def get_batch_id(self, obj) -> str | None:
         batch = getattr(obj, 'batch', None)
         return str(batch.pk) if batch and getattr(batch, 'pk', None) else None
 

@@ -4,12 +4,32 @@ Dashboard endpoints.
 Thin HTTP wrappers. All aggregation, scoping and role gating lives in
 :mod:`institute_crm.analytics_service`.
 """
+from drf_spectacular.utils import extend_schema, OpenApiParameter, OpenApiTypes
+from rest_framework import serializers
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from institute_crm.analytics_service import DashboardAnalyticsService
 from institute_crm.viewsets import int_param
+
+
+class DashboardScopeSerializer(serializers.Serializer):
+    role = serializers.CharField(allow_null=True)
+    branch_id = serializers.CharField(allow_null=True)
+    branch_name = serializers.CharField(allow_null=True)
+    all_branches = serializers.BooleanField()
+    visible_batches = serializers.IntegerField()
+    shows_finance = serializers.BooleanField()
+
+
+class DashboardAnalyticsSerializer(serializers.Serializer):
+    """Response shape of `DashboardAnalyticsService.dashboard`."""
+
+    generated_at = serializers.DateTimeField()
+    scope = DashboardScopeSerializer()
+    cards = serializers.DictField()
+    charts = serializers.DictField()
 
 
 class DashboardAnalyticsView(APIView):
@@ -21,6 +41,17 @@ class DashboardAnalyticsView(APIView):
 
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="months",
+                type=OpenApiTypes.INT,
+                location=OpenApiParameter.QUERY,
+                description="Number of months for chart series (1-24, default 6).",
+            )
+        ],
+        responses=DashboardAnalyticsSerializer,
+    )
     def get(self, request):
         months = int_param(request.query_params.get("months"), default=6, maximum=24)
         return Response(

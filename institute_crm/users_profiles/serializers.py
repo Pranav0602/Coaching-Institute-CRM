@@ -1,8 +1,53 @@
 import re
+from typing import Any
 
 from rest_framework import serializers
+from drf_spectacular.utils import extend_schema_field
 from users_profiles.models import StudentProfile, TeacherProfile, ParentProfile, StudentParent
 from accounts.serializers import UserSerializer
+
+class GuardianSerializer(serializers.Serializer):
+    """Shape of `StudentProfileSerializer.guardian`."""
+
+    name = serializers.CharField(allow_null=True)
+    phone = serializers.CharField(allow_null=True)
+    relationship = serializers.CharField(allow_null=True)
+
+
+class BatchSummarySerializer(serializers.Serializer):
+    """Deterministic batch-grouping entry (source: academics.CourseEnrolment)."""
+
+    id = serializers.CharField(allow_null=True)
+    name = serializers.CharField(allow_null=True)
+    code = serializers.CharField(allow_null=True)
+    course_id = serializers.CharField(allow_null=True)
+    course_title = serializers.CharField(allow_null=True)
+    course_code = serializers.CharField(allow_null=True)
+    branch_id = serializers.CharField(allow_null=True)
+    branch_name = serializers.CharField(allow_null=True)
+    start_date = serializers.CharField(allow_null=True)
+    end_date = serializers.CharField(allow_null=True)
+    enrolment_id = serializers.CharField()
+    enrolment_status = serializers.CharField()
+    enrolled_at = serializers.CharField(allow_null=True)
+
+
+class FeeSummarySerializer(serializers.Serializer):
+    """Read-only fee summary from `FinanceService.student_fee_summary`."""
+
+    currency = serializers.CharField()
+    agreed_fee = serializers.CharField()
+    billed_total = serializers.CharField()
+    scheduled_total = serializers.CharField()
+    total_paid = serializers.CharField()
+    fees_paid = serializers.CharField()
+    pending_balance = serializers.CharField()
+    outstanding_balance = serializers.CharField()
+    fee_notes = serializers.CharField(allow_null=True)
+    next_due_date = serializers.CharField(allow_null=True)
+    next_due = serializers.CharField(allow_null=True)
+    fee_status = serializers.CharField()
+
 
 class StudentProfileSerializer(serializers.ModelSerializer):
     # Keep the API's existing `id` field while using reg_no as the profile key.
@@ -106,21 +151,21 @@ class StudentProfileSerializer(serializers.ModelSerializer):
             return getattr(obj.batch, 'branch', None)
         return None
 
-    def get_branch_name(self, obj):
+    def get_branch_name(self, obj) -> str | None:
         branch = self._branch(obj)
         return getattr(branch, 'name', None)
 
-    def get_branch_code(self, obj):
+    def get_branch_code(self, obj) -> str | None:
         branch = self._branch(obj)
         return getattr(branch, 'code', None)
 
-    def get_student_name(self, obj):
+    def get_student_name(self, obj) -> str:
         return obj.user.get_full_name() or obj.user.username
 
-    def get_phone(self, obj):
+    def get_phone(self, obj) -> str | None:
         return obj.user.phone
 
-    def get_mobile(self, obj):
+    def get_mobile(self, obj) -> str | None:
         return obj.user.phone
 
     def _enrolments(self, obj):
@@ -139,19 +184,20 @@ class StudentProfileSerializer(serializers.ModelSerializer):
             return obj.batch.course
         return getattr(obj, 'course', None)
 
-    def get_course_title(self, obj):
+    def get_course_title(self, obj) -> str | None:
         return getattr(self._course(obj), 'title', None) or obj.source_course_label
 
-    def get_course_code(self, obj):
+    def get_course_code(self, obj) -> str | None:
         return getattr(self._course(obj), 'code', None)
 
-    def get_is_enrolled(self, obj):
+    def get_is_enrolled(self, obj) -> bool:
         return obj.is_enrolled
 
-    def get_deletion_eligible(self, obj):
+    def get_deletion_eligible(self, obj) -> bool:
         from users_profiles.services.profile_service import ProfileService
         return ProfileService.deletion_blocked_reason(obj) is None
 
+    @extend_schema_field(GuardianSerializer)
     def get_guardian(self, obj):
         """Single guardian block for the profile viewer, with legacy fallbacks."""
         return {
@@ -160,7 +206,7 @@ class StudentProfileSerializer(serializers.ModelSerializer):
             'relationship': obj.guardian_relationship or None,
         }
 
-    def get_softwares(self, obj):
+    def get_softwares(self, obj) -> list[str]:
         softwares: list = []
         for enrolment in self._enrolments(obj):
             for software in (enrolment.softwares or []):
@@ -192,23 +238,24 @@ class StudentProfileSerializer(serializers.ModelSerializer):
     def get_fees_paid(self, obj) -> str:
         return self._fee_summary(obj)['total_paid']
 
-    def get_pending_balance(self, obj):
+    def get_pending_balance(self, obj) -> str:
         return self._fee_summary(obj)['pending_balance']
 
-    def get_outstanding_balance(self, obj):
+    def get_outstanding_balance(self, obj) -> str:
         # DEPRECATED alias of `pending_balance`, retained for existing clients.
         return self._fee_summary(obj)['pending_balance']
 
-    def get_next_due_date(self, obj):
+    def get_next_due_date(self, obj) -> str | None:
         return self._fee_summary(obj)['next_due_date']
 
-    def get_next_due(self, obj):
+    def get_next_due(self, obj) -> str | None:
         return self._fee_summary(obj)['next_due_date']
 
-    def get_fee_status(self, obj):
+    def get_fee_status(self, obj) -> str:
         return self._fee_summary(obj)['fee_status']
 
-    def get_fee_summary(self, obj):
+    @extend_schema_field(FeeSummarySerializer)
+    def get_fee_summary(self, obj) -> dict[str, Any]:
         return self._fee_summary(obj)
 
     # -- batch groupings -----------------------------------------------------
@@ -221,12 +268,15 @@ class StudentProfileSerializer(serializers.ModelSerializer):
             obj._batch_groups_cache = cached
         return cached
 
+    @extend_schema_field(BatchSummarySerializer(many=True))
     def get_completed_batches(self, obj):
         return self._batch_groups(obj)['completed_batches']
 
+    @extend_schema_field(BatchSummarySerializer(many=True))
     def get_pending_batches(self, obj):
         return self._batch_groups(obj)['pending_batches']
 
+    @extend_schema_field(BatchSummarySerializer(allow_null=True))
     def get_ongoing_batch(self, obj):
         return self._batch_groups(obj)['ongoing_batch']
 

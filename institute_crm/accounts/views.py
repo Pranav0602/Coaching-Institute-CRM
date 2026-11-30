@@ -13,26 +13,35 @@ from __future__ import annotations
 
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
-from drf_spectacular.utils import extend_schema
+from drf_spectacular.utils import extend_schema, extend_schema_view
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from accounts.models import AuditLog, Branch, Role
+from accounts.models import AuditLog, Branch, Role, User
 from accounts.permissions import IsSuperAdmin
 from accounts.serializers import (
+    ApiErrorSerializer,
     AuditLogSerializer,
     BranchSerializer,
     BranchStatisticsSerializer,
+    ChangePasswordResponseSerializer,
     ChangePasswordSerializer,
+    ForgotPasswordResponseSerializer,
     ForgotPasswordSerializer,
     LoginResponseSerializer,
     LoginSerializer,
+    LogoutResponseSerializer,
+    LogoutSerializer,
     ProfilePhotoSerializer,
+    ResetPasswordResponseSerializer,
     ResetPasswordSerializer,
     RoleSerializer,
     StudentCreateSerializer,
+    TokenRefreshRequestSerializer,
+    TokenRefreshResponseSerializer,
+    UserMeSerializer,
     UserProfileUpdateSerializer,
     UserSerializer,
     UserWriteSerializer,
@@ -88,6 +97,13 @@ class TokenRefreshView(APIView):
 
     permission_classes = [AllowAny]
 
+    @extend_schema(
+        request=TokenRefreshRequestSerializer,
+        responses={
+            200: TokenRefreshResponseSerializer,
+            401: ApiErrorSerializer,
+        },
+    )
     def post(self, request):
         refresh_token = request.data.get("refresh")
         if not refresh_token:
@@ -114,6 +130,10 @@ class LogoutView(APIView):
 
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(
+        request=LogoutSerializer,
+        responses={200: LogoutResponseSerializer},
+    )
     def post(self, request):
         AuthService.logout(
             refresh_token=request.data.get("refresh"),
@@ -126,6 +146,13 @@ class LogoutView(APIView):
 class ForgotPasswordView(APIView):
     permission_classes = [AllowAny]
 
+    @extend_schema(
+        request=ForgotPasswordSerializer,
+        responses={
+            200: ForgotPasswordResponseSerializer,
+            400: ApiErrorSerializer,
+        },
+    )
     def post(self, request):
         serializer = ForgotPasswordSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -140,6 +167,13 @@ class ForgotPasswordView(APIView):
 class ResetPasswordView(APIView):
     permission_classes = [AllowAny]
 
+    @extend_schema(
+        request=ResetPasswordSerializer,
+        responses={
+            200: ResetPasswordResponseSerializer,
+            400: ApiErrorSerializer,
+        },
+    )
     def post(self, request):
         serializer = ResetPasswordSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -158,6 +192,13 @@ class ChangePasswordView(APIView):
 
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(
+        request=ChangePasswordSerializer,
+        responses={
+            200: ChangePasswordResponseSerializer,
+            400: ApiErrorSerializer,
+        },
+    )
     def post(self, request):
         serializer = ChangePasswordSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -186,6 +227,7 @@ class UserMeView(APIView):
 
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(responses=UserMeSerializer)
     def get(self, request):
         user = AuthService.get_profile(request.user)
         data = UserSerializer(user, context={"request": request}).data
@@ -193,6 +235,16 @@ class UserMeView(APIView):
         return Response(data)
 
 
+@extend_schema_view(
+    get=extend_schema(responses=UserSerializer),
+    patch=extend_schema(
+        request=UserProfileUpdateSerializer,
+        responses={
+            200: UserSerializer,
+            400: ApiErrorSerializer,
+        },
+    ),
+)
 class ProfileView(APIView):
     """``GET`` / ``PATCH /api/v1/accounts/auth/profile/``
 
@@ -225,6 +277,22 @@ class ProfileView(APIView):
         return Response(UserSerializer(user, context={"request": request}).data)
 
 
+@extend_schema_view(
+    post=extend_schema(
+        request=ProfilePhotoSerializer,
+        responses={
+            200: UserSerializer,
+            400: ApiErrorSerializer,
+        },
+    ),
+    delete=extend_schema(
+        request=None,
+        responses={
+            200: UserSerializer,
+            404: ApiErrorSerializer,
+        },
+    ),
+)
 class ProfilePhotoView(APIView):
     """``POST`` / ``DELETE /api/v1/accounts/auth/upload-photo/``"""
 
@@ -263,6 +331,7 @@ class MySessionActivityView(APIView):
 
     SECURITY_ACTIONS = ("LOGIN", "LOGIN_FAILED", "LOGOUT", "PASSWORD_CHANGE", "PASSWORD_RESET")
 
+    @extend_schema(responses=AuditLogSerializer(many=True))
     def get(self, request):
         limit = min(int(request.query_params.get("limit", 10) or 10), 50)
         entries = AuditLog.objects.filter(
@@ -286,6 +355,9 @@ class UserViewSet(viewsets.ModelViewSet):
     serializer_class = UserSerializer
     permission_classes = [IsAuthenticated]
     pagination_class = OptionalPageNumberPagination
+    # `id` path parameter is a UUID; expose queryset for schema inference when
+    # `get_queryset()` cannot inspect `self.request`.
+    queryset = User.objects.all()
 
     def get_serializer_class(self):
         if self.action in ("create", "update", "partial_update"):
@@ -396,6 +468,9 @@ class UserViewSet(viewsets.ModelViewSet):
 class BranchViewSet(viewsets.ModelViewSet):
     serializer_class = BranchSerializer
     permission_classes = [IsAuthenticated]
+    # `id` path parameter is a UUID; `get_queryset()` needs `self.request.user`,
+    # so provide the model queryset for schema inference.
+    queryset = Branch.objects.all()
 
     def get_queryset(self):
         return BranchService.visible_branches(self.request.user)
