@@ -6,12 +6,13 @@ import uuid
 import logging
 from django.db import transaction
 from django.utils import timezone
+from decimal import Decimal
 from accounts.models import User, Role, Branch
 from users_profiles.models import StudentProfile
 from crm_leads.models import Lead, Admission
 from crm_leads.serializers import LeadSerializer
 from academics.models import Course, Batch, CourseEnrolment
-from finance.models import FeeStructure, Installment
+from finance.models import FeeStructure, Installment, StudentFeePlan
 from aws_services.cognito_service import cognito_service, is_cognito_enabled
 from aws_services.ses_sns_service import notification_service
 
@@ -73,12 +74,14 @@ class LeadService:
         student_user.cognito_sub = cognito_sub
         student_user.save()
 
-        # 4. Create Student Profile
+        # 4. Create Student Profile (agreed/billed fee preserved on the profile)
         enrollment_no = f"ENR/{lead.branch.code}/{timezone.now().year}/{uuid.uuid4().hex[:5].upper()}"
+        agreed_fee_decimal = agreed_fee if isinstance(agreed_fee, Decimal) else Decimal(str(agreed_fee or 0))
         student_profile = StudentProfile.objects.create(
             user=student_user,
             reg_no=enrollment_no,
-            batch=batch
+            batch=batch,
+            agreed_fee=agreed_fee_decimal,
         )
 
         # 5. Course Enrolment
@@ -99,21 +102,30 @@ class LeadService:
             admission_number=f"ADM-{uuid.uuid4().hex[:6].upper()}"
         )
 
-        # 7. Fee Installments generation
-        fee_structure = FeeStructure.objects.filter(course=course).first()
-        if fee_structure:
-            num_inst = fee_structure.num_installments or 3
-            inst_amount = agreed_fee / num_inst
-            for i in range(1, num_inst + 1):
-                due_date = timezone.now().date() + timezone.timedelta(days=30 * (i - 1))
-                Installment.objects.create(
-                    student=student_user,
-                    fee_structure=fee_structure,
-                    installment_number=i,
-                    due_date=due_date,
-                    amount=inst_amount,
-                    status='PENDING'
-                )
+        # 7. Fee installment plan. Per-student schedule; not forced through one
+        # global course FeeStructure. ``FeeStructure`` (when present) only
+        # supplies a default installment count; scheduled amounts reconcile
+        # exactly to the agreed fee.
+        from finance.services.finance_service import FinanceService
+
+        fee_structure = FeeStructure.objects.filter(course=course, is_deleted=False).first()
+        num_inst = (fee_structure.num_installments if fee_structure else 1) or 1
+        amounts = FinanceService.split_total(agreed_fee_decimal, num_inst)
+        today = timezone.now().date()
+        schedule = [
+            {"amount": amounts[i], "due_date": today + timezone.timedelta(days=30 * i)}
+            for i in range(num_inst)
+        ]
+        FinanceService.create_fee_plan(
+            actor=created_by_user,
+            student_user=student_user,
+            agreed_fee=agreed_fee_decimal,
+            installments=schedule,
+            num_installments=num_inst,
+            fee_structure=fee_structure,
+            source=StudentFeePlan.SOURCE_LEAD_CONVERSION,
+            check_permissions=False,
+        )
 
         # 8. Dispatch Welcome Email via AWS SESDownload Qwen
         # For Mobile
@@ -135,11 +147,14 @@ class LeadService:
         <br>
         <p>Best regards,<br>Admission Desk, {lead.branch.name}</p>
         """
-        notification_service.send_email(
-            recipient_email=lead.email,
-            subject=f"Welcome to {lead.branch.name} - Student Credentials",
-            body_html=email_body
-        )
+        try:
+            notification_service.send_email(
+                recipient_email=lead.email,
+                subject=f"Welcome to {lead.branch.name} - Student Credentials",
+                body_html=email_body
+            )
+        except Exception:
+            logger.warning("Welcome email failed; admission retained", exc_info=True)
 
         # 9. Update Lead Stage to ADMITTED
         lead.stage = Lead.STAGE_ADMITTED

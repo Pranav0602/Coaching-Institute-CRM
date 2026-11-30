@@ -142,12 +142,20 @@ class StudentCreateSerializer(serializers.Serializer):
         child=serializers.CharField(allow_blank=False), required=False
     )
 
-    # fee terms (INR)
-    agreed_fee = serializers.DecimalField(max_digits=10, decimal_places=2, required=False)
-    discount_amount = serializers.DecimalField(max_digits=10, decimal_places=2, required=False)
-    concession_amount = serializers.DecimalField(max_digits=10, decimal_places=2, required=False)
-    scholarship_amount = serializers.DecimalField(max_digits=10, decimal_places=2, required=False)
+    # fee terms (INR). `agreed_fee` is the agreed/billed fee. No discount /
+    # concession / scholarship adjustments on the student profile.
+    agreed_fee = serializers.DecimalField(max_digits=10, decimal_places=2, required=False, min_value=0)
     fee_notes = serializers.CharField(required=False, allow_blank=True)
+
+    # ---- installment plan (atomic with admission) -------------------------
+    # Choose the number of installments and set a due date + amount for each.
+    # Supports a single-payment plan (num_installments=1) and custom counts.
+    # Scheduled amounts must reconcile exactly to `agreed_fee`. When omitted,
+    # no schedule is created and the student's billed fee remains `agreed_fee`.
+    num_installments = serializers.IntegerField(required=False, min_value=1)
+    installments = serializers.ListField(
+        child=serializers.DictField(), required=False, allow_empty=False,
+    )
 
     def validate_email(self, value: str) -> str:
         if User.objects.filter(email__iexact=value, is_deleted=False).exists():

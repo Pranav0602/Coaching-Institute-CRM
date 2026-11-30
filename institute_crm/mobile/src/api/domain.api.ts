@@ -15,6 +15,8 @@ import type {
   Receipt,
   Refund,
   StageCounts,
+  StudentFeeSummary,
+  StudentFeePlan,
   User,
   Visitor,
 } from '@/types';
@@ -77,7 +79,17 @@ export const financeApi = {
     installment_id?: string | null;
     amount: number;
     payment_mode: string;
+    reference_number?: string;
   }) => api.post<Payment>('/finance/payments/record-payment/', body),
+  /** Edit a previously recorded payment amount; receipt stays linked. */
+  editPaymentAmount: (id: string, amount: number) =>
+    api.patch<Payment>(`/finance/payments/${id}/edit-amount/`, { amount }),
+  /** Live fee summary; nothing cached. */
+  studentSummary: (studentId: string) =>
+    api.get<StudentFeeSummary>('/finance/installments/student-summary/', { student_id: studentId }),
+  /** Per-student customized dated installment plans. */
+  feePlans: (params?: QueryParams & { student_id?: string }) =>
+    api.getList<StudentFeePlan>('/finance/fee-plans/', params),
 };
 
 export const commsApi = {

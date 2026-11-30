@@ -39,12 +39,22 @@ class StudentProfileSerializer(serializers.ModelSerializer):
     is_enrolled = serializers.SerializerMethodField()
     deletion_eligible = serializers.SerializerMethodField()
 
+    # ---- batch groupings (source of truth: academics.CourseEnrolment) -----
+    # Deterministic groups; see users_profiles.services.batch_grouping.
+    completed_batches = serializers.SerializerMethodField()
+    pending_batches = serializers.SerializerMethodField()
+    ongoing_batch = serializers.SerializerMethodField()
+
     # ---- student-specific fee terms (INR) ---------------------------------
     # Computed, read-only summary; underlying records stay in `finance`.
-    net_fee = serializers.SerializerMethodField()
+    # `total_paid` = Fees Paid; `pending_balance` = Pending Balance;
+    # `outstanding_balance` is a deprecated alias of `pending_balance`.
     total_paid = serializers.SerializerMethodField()
-    outstanding_balance = serializers.SerializerMethodField()
+    fees_paid = serializers.SerializerMethodField()  # alias of total_paid
+    pending_balance = serializers.SerializerMethodField()
+    outstanding_balance = serializers.SerializerMethodField()  # deprecated alias
     next_due_date = serializers.SerializerMethodField()
+    next_due = serializers.SerializerMethodField()  # alias of next_due_date
     fee_status = serializers.SerializerMethodField()
     fee_summary = serializers.SerializerMethodField()
 
@@ -59,10 +69,10 @@ class StudentProfileSerializer(serializers.ModelSerializer):
             'guardian_name', 'guardian_phone', 'guardian_relationship', 'guardian',
             'branch_name', 'branch_code', 'student_name', 'phone', 'mobile',
             'course_title', 'softwares',
-            'agreed_fee', 'discount_amount', 'concession_amount', 'scholarship_amount',
-            'fee_notes',
-            'net_fee', 'total_paid', 'outstanding_balance', 'next_due_date',
-            'fee_status', 'fee_summary', 'created_at',
+            'agreed_fee', 'fee_notes',
+            'completed_batches', 'pending_batches', 'ongoing_batch',
+            'total_paid', 'fees_paid', 'pending_balance', 'outstanding_balance',
+            'next_due_date', 'next_due', 'fee_status', 'fee_summary', 'created_at',
             'admission_status', 'cancellation_reason', 'cancelled_at',
             'deletion_reason', 'is_enrolled', 'deletion_eligible',
         ]
@@ -70,8 +80,9 @@ class StudentProfileSerializer(serializers.ModelSerializer):
             'id', 'reg_no', 'enrollment_number', 'user', 'user_detail', 'qr_payload',
             'branch_name', 'branch_code', 'student_name', 'phone', 'mobile',
             'course_code', 'course_title', 'batch_name', 'batch_code', 'softwares',
-            'guardian', 'net_fee', 'total_paid', 'outstanding_balance', 'next_due_date',
-            'fee_status', 'fee_summary', 'created_at',
+            'guardian', 'completed_batches', 'pending_batches', 'ongoing_batch',
+            'total_paid', 'fees_paid', 'pending_balance', 'outstanding_balance',
+            'next_due_date', 'next_due', 'fee_status', 'fee_summary', 'created_at',
             'admission_status', 'cancellation_reason', 'cancelled_at',
             'deletion_reason', 'is_enrolled', 'deletion_eligible',
         ]
@@ -175,16 +186,23 @@ class StudentProfileSerializer(serializers.ModelSerializer):
             obj._fee_summary_cache = cached
         return cached
 
-    def get_net_fee(self, obj):
-        return self._fee_summary(obj)['net_fee']
-
     def get_total_paid(self, obj) -> str:
         return self._fee_summary(obj)['total_paid']
 
+    def get_fees_paid(self, obj) -> str:
+        return self._fee_summary(obj)['total_paid']
+
+    def get_pending_balance(self, obj):
+        return self._fee_summary(obj)['pending_balance']
+
     def get_outstanding_balance(self, obj):
-        return self._fee_summary(obj)['outstanding_balance']
+        # DEPRECATED alias of `pending_balance`, retained for existing clients.
+        return self._fee_summary(obj)['pending_balance']
 
     def get_next_due_date(self, obj):
+        return self._fee_summary(obj)['next_due_date']
+
+    def get_next_due(self, obj):
         return self._fee_summary(obj)['next_due_date']
 
     def get_fee_status(self, obj):
@@ -192,6 +210,25 @@ class StudentProfileSerializer(serializers.ModelSerializer):
 
     def get_fee_summary(self, obj):
         return self._fee_summary(obj)
+
+    # -- batch groupings -----------------------------------------------------
+    def _batch_groups(self, obj):
+        cached = getattr(obj, '_batch_groups_cache', None)
+        if cached is None:
+            from users_profiles.services.batch_grouping import batch_groups
+
+            cached = batch_groups(obj)
+            obj._batch_groups_cache = cached
+        return cached
+
+    def get_completed_batches(self, obj):
+        return self._batch_groups(obj)['completed_batches']
+
+    def get_pending_batches(self, obj):
+        return self._batch_groups(obj)['pending_batches']
+
+    def get_ongoing_batch(self, obj):
+        return self._batch_groups(obj)['ongoing_batch']
 
 
 class TeacherProfileSerializer(serializers.ModelSerializer):

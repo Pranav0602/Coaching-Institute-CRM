@@ -35,8 +35,7 @@ class StudentProfileEditingTests(APITestCase):
             'emergency_contact': '999', 'secondary_phone': '888', 'course': str(self.course.pk),
             'academic_branch': 'MECH', 'source_course_label': 'Src', 'source_softwares': 'AutoCAD',
             'documents_url': ['http://x/y.pdf'], 'guardian_name': 'G', 'guardian_phone': '777',
-            'guardian_relationship': 'Father', 'agreed_fee': '5000', 'discount_amount': '100',
-            'concession_amount': '50', 'scholarship_amount': '200', 'fee_notes': 'note',
+            'guardian_relationship': 'Father', 'agreed_fee': '5000', 'fee_notes': 'note',
         }
         res = self.client.patch(reverse('student-profile-detail', args=[self.profile.pk]), payload, format='json')
         self.assertEqual(res.status_code, 200, res.data)
@@ -48,7 +47,6 @@ class StudentProfileEditingTests(APITestCase):
         self.assertEqual(self.profile.guardian_name, 'G')
         self.assertEqual(self.profile.documents_url, ['http://x/y.pdf'])
         self.assertEqual(self.profile.agreed_fee, Decimal('5000'))
-        self.assertEqual(self.profile.discount_amount, Decimal('100'))
         self.assertEqual(self.profile.fee_notes, 'note')
         self.assertEqual(self.profile.academic_branch, 'MECH')
         self.assertEqual(self.profile.source_softwares, 'AutoCAD')

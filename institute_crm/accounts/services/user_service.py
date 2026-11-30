@@ -430,11 +430,40 @@ class UserService:
             course=course,
             batch=batch,
             agreed_fee=payload.get("agreed_fee") or 0,
-            discount_amount=payload.get("discount_amount") or 0,
-            concession_amount=payload.get("concession_amount") or 0,
-            scholarship_amount=payload.get("scholarship_amount") or 0,
             fee_notes=payload.get("fee_notes") or None,
         )
+
+        # Installment plan at admission, atomic with admission. If schedule
+        # validation fails, the whole transaction rolls back - no partially
+        # admitted student.
+        installment_plan = None
+        raw_installments = payload.get("installments")
+        num_installments = payload.get("num_installments")
+        if raw_installments or num_installments:
+            from finance.models import StudentFeePlan
+            from finance.services.finance_service import FinanceService
+
+            agreed_fee = payload.get("agreed_fee") or 0
+            installments = raw_installments
+            if installments is None:
+                # number-only request: require explicit per-installment rows;
+                # the server will NOT silently invent dates/amounts.
+                raise ValidationFailed(
+                    "Provide a dated installment row for each installment.",
+                    field_errors={"installments": ["Enter a due date and amount for every installment."]},
+                )
+            # normalise simple {"due_date","amount"} rows
+            cleaned = []
+            for row in installments:
+                cleaned.append({"due_date": row.get("due_date"), "amount": row.get("amount")})
+            installment_plan = FinanceService.create_fee_plan(
+                actor=actor,
+                student_user=user,
+                agreed_fee=agreed_fee,
+                installments=cleaned,
+                num_installments=num_installments,
+                source=StudentFeePlan.SOURCE_ADMISSION,
+            )
 
         enrolment = None
         if batch is not None:
@@ -468,6 +497,7 @@ class UserService:
             "user": user,
             "profile": profile,
             "enrolment": enrolment,
+            "installment_plan": installment_plan,
             "temporary_password": generated_password,
         }
 

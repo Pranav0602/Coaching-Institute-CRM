@@ -40,6 +40,7 @@ PUBLISH = "PUBLISH"
 REVOKE = "REVOKE"
 PAYMENT = "PAYMENT"
 REFUND = "REFUND"
+FEE_PLAN = "FEE_PLAN"
 
 #: Field names whose values must never be written to the audit trail.
 REDACTED_FIELDS = frozenset(

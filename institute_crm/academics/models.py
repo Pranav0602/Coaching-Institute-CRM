@@ -58,9 +58,17 @@ class Batch(BaseModel):
 class CourseEnrolment(BaseModel):
     STATUS_CHOICES = [
         ('ACTIVE', 'Active'),
+        ('PENDING', 'Pending'),
         ('COMPLETED', 'Completed'),
         ('DROPPED', 'Dropped'),
     ]
+
+    STATUS_ACTIVE = 'ACTIVE'
+    STATUS_PENDING = 'PENDING'
+    STATUS_COMPLETED = 'COMPLETED'
+    STATUS_DROPPED = 'DROPPED'
+    #: Statuses that occupy a live slot: not history, not soft-deleted.
+    LIVE_STATUSES = (STATUS_ACTIVE, STATUS_PENDING)
 
     student = models.ForeignKey(User, on_delete=models.CASCADE, related_name='enrolments')
     course = models.ForeignKey(Course, on_delete=models.CASCADE, related_name='enrolments')
@@ -74,7 +82,18 @@ class CourseEnrolment(BaseModel):
     softwares = models.JSONField(default=list, blank=True)
 
     class Meta:
-        unique_together = ('student', 'course')
+        # History is preserved: a student may hold many enrolment rows per course
+        # (e.g. transferred batches, completed cohorts, dropped records), but at
+        # most ONE *live* (not soft-deleted, not DROPPED/COMPLETED) enrolment per
+        # student + course. A transfer closes the old row and opens a new one; it
+        # never overwrites the prior batch record.
+        constraints = [
+            models.UniqueConstraint(
+                fields=['student', 'course'],
+                condition=models.Q(is_deleted=False, status__in=['ACTIVE', 'PENDING']),
+                name='uniq_live_enrolment_student_course',
+            ),
+        ]
 
     def __str__(self):
         return f"Enrolment: {self.student.username} -> {self.course.code}"

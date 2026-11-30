@@ -23,9 +23,6 @@ const EMPTY_FORM = {
   guardian_phone: '',
   guardian_relationship: '',
   agreed_fee: '',
-  discount_amount: '',
-  concession_amount: '',
-  scholarship_amount: '',
   fee_notes: '',
   username: '',
   password: 'Welcome@123',
@@ -57,17 +54,52 @@ export const AddStudentModal = ({
   const [form, setForm] = useState(EMPTY_FORM);
   const [error, setError] = useState(null);
   const [submitting, setSubmitting] = useState(false);
+  // Installment plan (atomic with admission)
+  const [numInstallments, setNumInstallments] = useState('1');
+  const [installmentRows, setInstallmentRows] = useState([{ due_date: '', amount: '' }]);
 
   useEffect(() => {
     if (open) {
       setForm({ ...EMPTY_FORM, branch: lockedBranchId });
       setError(null);
       setSubmitting(false);
+      setNumInstallments('1');
+      setInstallmentRows([{ due_date: '', amount: '' }]);
     }
   }, [open, lockedBranchId]);
 
   const setField = (name) => (event) => {
     setForm((prev) => ({ ...prev, [name]: event.target.value }));
+  };
+
+  const agreedFeeNum = Number(form.agreed_fee || 0);
+  const scheduledSum = installmentRows.reduce((sum, r) => sum + Number(r.amount || 0), 0);
+  const scheduleBalanced = Math.abs(scheduledSum - agreedFeeNum) < 0.005;
+
+  const setInstallmentCount = (count) => {
+    const n = Math.max(1, Number(count) || 1);
+    setNumInstallments(String(n));
+    setInstallmentRows((prev) => {
+      const rows = [...prev];
+      while (rows.length < n) rows.push({ due_date: '', amount: '' });
+      return rows.slice(0, n);
+    });
+  };
+
+  const updateInstallmentRow = (idx, field) => (event) => {
+    const value = event.target.value;
+    setInstallmentRows((prev) => prev.map((r, i) => (i === idx ? { ...r, [field]: value } : r)));
+  };
+
+  const distributeEvenly = () => {
+    const n = Math.max(1, Number(numInstallments) || 1);
+    const totalCents = Math.round(agreedFeeNum * 100);
+    const base = Math.floor(totalCents / n);
+    const rows = Array.from({ length: n }, (_, i) => {
+      const cents = base + (i < totalCents - base * n ? 1 : 0);
+      return { due_date: installmentRows[i]?.due_date || '', amount: (cents / 100).toFixed(2) };
+    });
+    setInstallmentRows(rows);
   };
 
   const effectiveBranch = isReceptionDesk ? lockedBranchId : form.branch;
@@ -90,6 +122,14 @@ export const AddStudentModal = ({
       setError('Email is required.');
       return;
     }
+    // installment plan validation (mirrors server rules)
+    const rows = installmentRows.map((r) => ({ due_date: r.due_date, amount: Number(r.amount || 0) }));
+    if (rows.some((r) => !r.due_date)) { setError('Every installment needs a due date.'); return; }
+    if (rows.some((r) => !Number.isFinite(r.amount) || r.amount < 0)) { setError('Every installment needs a non-negative amount.'); return; }
+    for (let i = 1; i < rows.length; i += 1) {
+      if (new Date(rows[i].due_date) < new Date(rows[i - 1].due_date)) { setError('Installment due dates must be in order.'); return; }
+    }
+    if (Math.abs(scheduledSum - agreedFeeNum) >= 0.005) { setError(`Installment amounts total ${scheduledSum.toFixed(2)}; must equal agreed fee ${agreedFeeNum.toFixed(2)}.`); return; }
     setSubmitting(true);
     setError(null);
     try {
@@ -102,6 +142,9 @@ export const AddStudentModal = ({
           .map((item) => item.trim())
           .filter(Boolean);
       }
+      if (payload.agreed_fee !== undefined) payload.agreed_fee = Number(payload.agreed_fee || 0);
+      payload.num_installments = Number(numInstallments || 1);
+      payload.installments = rows;
       const res = await api.post('/accounts/users/create-student/', payload);
       const data = res?.data ?? res;
       onCreated?.(data);
@@ -221,19 +264,48 @@ export const AddStudentModal = ({
           <Grid item xs={12} sm={6}>
             <TextField label="Agreed Fee (₹)" type="number" fullWidth value={form.agreed_fee} onChange={setField('agreed_fee')} />
           </Grid>
-          <Grid item xs={12} sm={6}>
-            <TextField label="Discount Amount (₹)" type="number" fullWidth value={form.discount_amount} onChange={setField('discount_amount')} />
-          </Grid>
-          <Grid item xs={12} sm={6}>
-            <TextField label="Concession Amount (₹)" type="number" fullWidth value={form.concession_amount} onChange={setField('concession_amount')} />
-          </Grid>
-          <Grid item xs={12} sm={6}>
-            <TextField label="Scholarship Amount (₹)" type="number" fullWidth value={form.scholarship_amount} onChange={setField('scholarship_amount')} />
-          </Grid>
           <Grid item xs={12}>
             <TextField label="Fee Notes / Conditions" fullWidth value={form.fee_notes} onChange={setField('fee_notes')} helperText="Optional rationale for custom fees or payment conditions." />
           </Grid>
         </Grid>
+
+        <Typography variant="overline" color="text.secondary" sx={{ fontWeight: 700 }}>
+          Installment plan
+        </Typography>
+        <Grid container spacing={2} sx={{ mt: 0.5, mb: 1, alignItems: 'center' }}>
+          <Grid item xs={12} sm={4}>
+            <TextField
+              label="Number of installments"
+              type="number"
+              fullWidth
+              value={numInstallments}
+              onChange={(e) => setInstallmentCount(e.target.value)}
+              inputProps={{ min: 1, step: 1 }}
+              helperText="1 = single payment; any custom count."
+            />
+          </Grid>
+          <Grid item xs={12} sm={4}>
+            <Button size="small" variant="outlined" onClick={distributeEvenly}>Distribute evenly</Button>
+          </Grid>
+          <Grid item xs={12} sm={4}>
+            <Typography variant="caption" color={scheduleBalanced ? 'success.main' : 'error.main'}>
+              Scheduled ₹{scheduledSum.toFixed(2)} / ₹{agreedFeeNum.toFixed(2)}
+            </Typography>
+          </Grid>
+        </Grid>
+        {installmentRows.map((row, idx) => (
+          <Grid container spacing={2} sx={{ mb: 1 }} key={idx}>
+            <Grid item xs={12} sm={2}>
+              <TextField label={`#${idx + 1}`} fullWidth disabled value={idx + 1} />
+            </Grid>
+            <Grid item xs={12} sm={5}>
+              <TextField label="Due date" type="date" fullWidth value={row.due_date} onChange={updateInstallmentRow(idx, 'due_date')} InputLabelProps={{ shrink: true }} />
+            </Grid>
+            <Grid item xs={12} sm={5}>
+              <TextField label="Amount (₹)" type="number" fullWidth value={row.amount} onChange={updateInstallmentRow(idx, 'amount')} inputProps={{ min: 0, step: '0.01' }} />
+            </Grid>
+          </Grid>
+        ))}
 
         <Typography variant="overline" color="text.secondary" sx={{ fontWeight: 700 }}>
           Initial system access

@@ -84,17 +84,22 @@ CREATE TABLE batches (
 
 -- 6b. COURSE_ENROLMENT Table (Student to Course / Batch roster link)
 -- Live Django table: `academics_courseenrolment`
+-- History-preserving: many rows per (student, course); at most ONE live row.
+-- Status: ACTIVE (ongoing), PENDING (scheduled future), COMPLETED, DROPPED.
 CREATE TABLE course_enrolments (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     student_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     course_id UUID NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
     batch_id UUID NOT NULL REFERENCES batches(id) ON DELETE CASCADE,
     enrolled_at DATE DEFAULT CURRENT_DATE,
-    status VARCHAR(20) DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'COMPLETED', 'DROPPED')),
+    status VARCHAR(20) DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'PENDING', 'COMPLETED', 'DROPPED')),
     softwares JSONB DEFAULT '[]'::jsonb,
-    is_deleted BOOLEAN DEFAULT FALSE,
-    CONSTRAINT uk_student_course UNIQUE (student_id, course_id)
+    is_deleted BOOLEAN DEFAULT FALSE
 );
+-- partial unique index: one live enrolment per student + course
+CREATE UNIQUE INDEX uniq_live_enrolment_student_course
+    ON course_enrolments (student_id, course_id)
+    WHERE is_deleted = FALSE AND status IN ('ACTIVE', 'PENDING');
 
 -- 7. STUDENT_PROFILE Table
 -- NOTE: this file is a human-readable reference schema. The live Django table
@@ -116,9 +121,6 @@ CREATE TABLE student_profiles (
     guardian_phone VARCHAR(20),
     guardian_relationship VARCHAR(50),
     agreed_fee NUMERIC(10, 2) NOT NULL DEFAULT 0,
-    discount_amount NUMERIC(10, 2) NOT NULL DEFAULT 0,
-    concession_amount NUMERIC(10, 2) NOT NULL DEFAULT 0,
-    scholarship_amount NUMERIC(10, 2) NOT NULL DEFAULT 0,
     fee_notes TEXT,
     documents_url JSONB DEFAULT '[]'::jsonb,
     is_deleted BOOLEAN DEFAULT FALSE
@@ -214,14 +216,28 @@ CREATE TABLE fee_structures (
     num_installments INT DEFAULT 3
 );
 
+-- Per-student customized fee plan; scheduled installments reconcile exactly to total_amount.
+CREATE TABLE student_fee_plans (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    student_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    total_amount NUMERIC(10, 2) NOT NULL DEFAULT 0,
+    num_installments INT NOT NULL DEFAULT 1,
+    fee_structure_id UUID REFERENCES fee_structures(id) ON DELETE SET NULL,
+    created_by_id UUID REFERENCES users(id) ON DELETE SET NULL,
+    source VARCHAR(30) DEFAULT 'ADMISSION',
+    notes TEXT,
+    is_deleted BOOLEAN DEFAULT FALSE
+);
+
 CREATE TABLE installments (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     student_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    fee_structure_id UUID NOT NULL REFERENCES fee_structures(id) ON DELETE CASCADE,
+    fee_structure_id UUID REFERENCES fee_structures(id) ON DELETE SET NULL,
+    fee_plan_id UUID REFERENCES student_fee_plans(id) ON DELETE CASCADE,
     installment_number INT NOT NULL,
     due_date DATE NOT NULL,
     amount NUMERIC(10, 2) NOT NULL,
-    status VARCHAR(20) DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'PAID', 'OVERDUE'))
+    status VARCHAR(20) DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'PARTIALLY_PAID', 'PAID', 'OVERDUE'))
 );
 
 CREATE TABLE payments (
@@ -232,7 +248,26 @@ CREATE TABLE payments (
     payment_mode VARCHAR(20) NOT NULL,
     reference_number VARCHAR(100) NOT NULL UNIQUE,
     payment_date TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    recorded_by_id UUID REFERENCES users(id) ON DELETE SET NULL
+    recorded_by_id UUID REFERENCES users(id) ON DELETE SET NULL,
+    amount_updated_by_id UUID REFERENCES users(id) ON DELETE SET NULL,
+    amount_updated_at TIMESTAMP WITH TIME ZONE
+);
+
+-- Finance-owned snapshot preserving legacy per-student fee adjustments (written by migration; immutable audit).
+CREATE TABLE legacy_fee_adjustments (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    student_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    reg_no VARCHAR(50) DEFAULT '',
+    original_agreed_fee NUMERIC(10, 2) NOT NULL DEFAULT 0,
+    discount_amount NUMERIC(10, 2) NOT NULL DEFAULT 0,
+    concession_amount NUMERIC(10, 2) NOT NULL DEFAULT 0,
+    scholarship_amount NUMERIC(10, 2) NOT NULL DEFAULT 0,
+    effective_billed_fee NUMERIC(10, 2) NOT NULL DEFAULT 0,
+    scheduled_total NUMERIC(10, 2) NOT NULL DEFAULT 0,
+    billed_total NUMERIC(10, 2) NOT NULL DEFAULT 0,
+    total_paid_snapshot NUMERIC(10, 2) NOT NULL DEFAULT 0,
+    pending_balance_snapshot NUMERIC(10, 2) NOT NULL DEFAULT 0,
+    note TEXT
 );
 
 CREATE TABLE receipts (
@@ -241,6 +276,16 @@ CREATE TABLE receipts (
     payment_id UUID NOT NULL UNIQUE REFERENCES payments(id) ON DELETE CASCADE,
     issue_date DATE DEFAULT CURRENT_DATE,
     pdf_url VARCHAR(500)
+);
+
+CREATE TABLE refunds (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    student_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    amount NUMERIC(10, 2) NOT NULL,
+    reason TEXT NOT NULL,
+    status VARCHAR(20) DEFAULT 'REQUESTED' CHECK (status IN ('REQUESTED', 'APPROVED', 'REJECTED')),
+    processed_by_id UUID REFERENCES users(id) ON DELETE SET NULL,
+    installment_id UUID REFERENCES installments(id) ON DELETE SET NULL
 );
 
 -- INDEXES FOR HIGH PERFORMANCE

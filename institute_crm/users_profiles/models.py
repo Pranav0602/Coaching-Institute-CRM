@@ -84,17 +84,19 @@ class StudentProfile(BaseModel):
         related_name='deleted_student_profiles',
     )
 
-    # Student-specific fee terms, in Indian Rupees (INR). These are *terms*, not
-    # transaction history: installments, payments, receipts and refunds stay in
-    # `finance`. Net fee / total paid / outstanding balance / next due date /
-    # fee status are computed live from these terms + finance records (see
+    # Student-specific fee term, in Indian Rupees (INR). `agreed_fee` is the
+    # student's agreed/billed fee. It is a *term*, not transaction history:
+    # installments, payments, receipts and refunds stay in `finance`, and any
+    # per-student customized schedule lives in `finance.StudentFeePlan`.
+    # Fees paid / pending balance / next due / fee status are computed live from
+    # this term + finance records (see
     # `finance.services.finance_service.FinanceService.student_fee_summary`)
-    # and are read-only; they are never stored as independently editable data.
+    # and are read-only; no computed total or paid amount is ever stored on the
+    # profile. There are no discount/concession/scholarship adjustments on the
+    # student profile; legacy adjustments are preserved in
+    # `finance.LegacyFeeAdjustment`.
     agreed_fee = models.DecimalField(max_digits=10, decimal_places=2, default=0)
-    discount_amount = models.DecimalField(max_digits=10, decimal_places=2, default=0)
-    concession_amount = models.DecimalField(max_digits=10, decimal_places=2, default=0)
-    scholarship_amount = models.DecimalField(max_digits=10, decimal_places=2, default=0)
-    #: Context or justification for custom fee terms, concessions, or installment conditions.
+    #: Context or justification for custom fee terms or installment conditions.
     fee_notes = models.TextField(blank=True, null=True)
 
     class Meta:
@@ -147,16 +149,22 @@ class StudentProfile(BaseModel):
             is_deleted=False,
         ).select_related(
             'user', 'user__branch', 'batch', 'batch__course', 'batch__branch'
-        ).prefetch_related('user__enrolments__course').first()
+        ).prefetch_related('user__enrolments__course', 'user__enrolments__batch__course', 'user__enrolments__batch__branch').first()
 
     def __str__(self):
         return f"StudentProfile: {self.user.get_full_name()} ({self.reg_no})"
 
     @property
     def has_live_enrolment(self) -> bool:
-        """True when any live (not soft-deleted) ACTIVE course enrolment exists."""
+        """True when any live (not soft-deleted, not dropped) enrolment exists.
+
+        A live enrolment is one whose status is ACTIVE or PENDING; DROPPED and
+        COMPLETED enrolments are history and do not block lifecycle changes.
+        """
         try:
-            return self.user.enrolments.filter(is_deleted=False, status='ACTIVE').exists()
+            return self.user.enrolments.filter(
+                is_deleted=False, status__in=('ACTIVE', 'PENDING'),
+            ).exists()
         except Exception:
             return False
 

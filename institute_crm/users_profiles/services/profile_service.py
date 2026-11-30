@@ -28,7 +28,7 @@ class ProfileService:
     ) -> QuerySet[StudentProfile]:
         qs = StudentProfile.objects.filter(is_deleted=False).order_by('reg_no').select_related(
             'user', 'user__branch', 'batch', 'batch__course', 'batch__branch'
-        ).prefetch_related('user__enrolments__course')
+        ).prefetch_related('user__enrolments__course', 'user__enrolments__batch__course', 'user__enrolments__batch__branch')
 
         if batch_id:
             qs = qs.filter(batch_id=batch_id)
@@ -232,8 +232,7 @@ class ProfileService:
         'academic_branch', 'source_course_label', 'source_softwares',
         'documents_url',
         'guardian_name', 'guardian_phone', 'guardian_relationship',
-        'agreed_fee', 'discount_amount', 'concession_amount', 'scholarship_amount',
-        'fee_notes',
+        'agreed_fee', 'fee_notes',
     })
 
     @staticmethod
@@ -276,7 +275,7 @@ class ProfileService:
             raise ValidationFailed(
                 'Invalid gender.', field_errors={'gender': ['Choose MALE, FEMALE or OTHER.']},
             )
-        for money_field in ('agreed_fee', 'discount_amount', 'concession_amount', 'scholarship_amount'):
+        for money_field in ('agreed_fee',):
             if money_field in payload and payload[money_field] is not None:
                 try:
                     if float(payload[money_field]) < 0:
@@ -348,13 +347,25 @@ class ProfileService:
         if profile.is_deleted:
             raise NotFoundError('Student not found.')
 
-        # Clearing a batch assignment.
+        # Clearing a batch assignment. History-preserving: any live enrolment is
+        # closed (DROPPED, row retained) and the current-batch shortcut cleared,
+        # so `ongoing_batch` and `StudentProfile.batch` stay synchronized.
         if batch is None or batch == '' or batch == []:
+            from academics.models import CourseEnrolment
+
+            live = list(
+                CourseEnrolment.objects.select_for_update().filter(
+                    student_id=profile.user_id, is_deleted=False, status__in=('ACTIVE', 'PENDING'),
+                )
+            )
+            for enrolment in live:
+                enrolment.status = 'DROPPED'
+                enrolment.save(update_fields=['status'])
             profile.batch = None
             profile.save(update_fields=['batch'])
             audit.record_audit(
                 actor=actor, action=audit.UPDATE, instance=profile, model_name='StudentProfile',
-                changes={'batch': None},
+                changes={'batch': None, 'closed_enrolments': [str(e.pk) for e in live]},
             )
             return profile
 
@@ -376,18 +387,6 @@ class ProfileService:
                 field_errors={'batch': ['Already assigned.']}, code='duplicate_assignment',
             )
 
-        # Only a currently-unassigned student can be assigned (for assignment flow).
-        # (Re-assignment for full edit is handled by clearing first; here we guard duplicates.)
-        if profile.has_live_enrolment:
-            existing = CourseEnrolment.objects.filter(
-                student_id=profile.user_id, course_id=batch_obj.course_id, is_deleted=False,
-            ).exclude(status='DROPPED').first()
-            if existing is not None:
-                raise ConflictError(
-                    'This student is already enrolled in this course.',
-                    field_errors={'batch': ['Duplicate enrolment.']}, code='duplicate_enrolment',
-                )
-
         # Branch match.
         student_branch_id = profile.user.branch_id
         if student_branch_id and batch_obj.branch_id != student_branch_id:
@@ -397,8 +396,18 @@ class ProfileService:
             )
         assert_same_branch(actor, batch_obj.branch_id, message='You can only assign batches in your own branch.')
 
-        # Course match (when the student already has a course).
-        if profile.course_id and batch_obj.course_id != profile.course_id:
+        # Course match: target must be compatible with the student's course.
+        # Effective course = explicit profile course, else the course of an
+        # existing live enrolment. Cross-course assignment is rejected.
+        from academics.models import CourseEnrolment as _CE
+
+        live_now = list(
+            _CE.objects.filter(
+                student_id=profile.user_id, is_deleted=False, status__in=('ACTIVE', 'PENDING'),
+            )
+        )
+        effective_course_id = profile.course_id or (live_now[0].course_id if live_now else None)
+        if effective_course_id and batch_obj.course_id != effective_course_id:
             raise ValidationFailed(
                 'Batch runs a different course than the student’s course.',
                 field_errors={'batch': ['Choose a batch for the student’s course.']}, code='course_mismatch',
@@ -409,13 +418,34 @@ class ProfileService:
             raise ValidationFailed(
                 'Student account is inactive.', field_errors={'batch': ['Student inactive.']}, code='student_inactive',
             )
-
-        # Capacity + no-live-enrolment + branch invariants enforced by EnrolmentService.
-        try:
-            EnrolmentService.enrol_student(
-                actor=actor,
-                data={'student': profile.user, 'course': batch_obj.course, 'batch': batch_obj, 'status': 'ACTIVE'},
+        if profile.admission_status == profile.ADMISSION_CANCELLED:
+            raise ValidationFailed(
+                'This student’s admission is cancelled; reinstate admission before assigning a batch.',
+                field_errors={'batch': ['Admission is cancelled.']}, code='admission_cancelled',
             )
+
+        # Reassignment preserves history: any existing live enrolment in this
+        # course for another batch is closed (not overwritten) and re-opened in
+        # the target batch. Capacity + course + branch invariants are enforced by
+        # EnrolmentService inside one transaction. A reassignment that would
+        # conflict with another live enrolment is rejected.
+        try:
+            existing = (
+                CourseEnrolment.objects.select_for_update()
+                .filter(
+                    student_id=profile.user_id, course_id=batch_obj.course_id,
+                    is_deleted=False, status__in=('ACTIVE', 'PENDING'),
+                )
+                .exclude(batch=batch_obj)
+                .first()
+            )
+            if existing is not None:
+                EnrolmentService.transfer_batch(actor=actor, enrolment=existing, batch=batch_obj)
+            else:
+                EnrolmentService.enrol_student(
+                    actor=actor,
+                    data={'student': profile.user, 'course': batch_obj.course, 'batch': batch_obj},
+                )
         except ConflictError:
             raise
         except Exception as exc:
@@ -423,7 +453,7 @@ class ProfileService:
                 str(exc) or 'Could not assign batch.', field_errors={'batch': [str(exc)]}, code='batch_assign_failed',
             ) from exc
 
-        profile.refresh_from_db(fields=['batch', 'admission_status'])
+        profile.refresh_from_db(fields=['batch', 'admission_status', 'course'])
         audit.record_audit(
             actor=actor, action=audit.UPDATE, instance=profile, model_name='StudentProfile',
             changes={'batch': str(batch_obj.pk), 'course': str(batch_obj.course_id)},

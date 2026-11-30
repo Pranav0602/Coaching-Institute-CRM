@@ -50,8 +50,7 @@ const emptyProfileForm = {
   dob: '', gender: 'MALE', blood_group: '', address: '', emergency_contact: '',
   secondary_phone: '', course: '', academic_branch: '', source_course_label: '',
   source_softwares: '', documents_url: '', guardian_name: '', guardian_phone: '',
-  guardian_relationship: '', agreed_fee: 0, discount_amount: 0, concession_amount: 0,
-  scholarship_amount: 0, fee_notes: '',
+  guardian_relationship: '', agreed_fee: 0, fee_notes: '',
 };
 
 export const StudentProfileDialog = ({ open, row, onClose, onUpdated, batches: batchesProp }) => {
@@ -117,9 +116,6 @@ export const StudentProfileDialog = ({ open, row, onClose, onUpdated, batches: b
       guardian_phone: profile.guardian_phone || profile.guardian?.phone || '',
       guardian_relationship: profile.guardian_relationship || profile.guardian?.relationship || '',
       agreed_fee: profile.agreed_fee ?? 0,
-      discount_amount: profile.discount_amount ?? 0,
-      concession_amount: profile.concession_amount ?? 0,
-      scholarship_amount: profile.scholarship_amount ?? 0,
       fee_notes: profile.fee_notes || '',
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -157,7 +153,7 @@ export const StudentProfileDialog = ({ open, row, onClose, onUpdated, batches: b
         ['dob', 'blood_group', 'address', 'emergency_contact', 'secondary_phone', 'course', 'academic_branch',
           'source_course_label', 'source_softwares', 'guardian_name', 'guardian_phone', 'guardian_relationship', 'fee_notes']
           .forEach((k) => { if (profilePayload[k] === '') profilePayload[k] = null; });
-        ['agreed_fee', 'discount_amount', 'concession_amount', 'scholarship_amount'].forEach((k) => {
+        ['agreed_fee'].forEach((k) => {
           profilePayload[k] = Number(profilePayload[k] || 0);
         });
         await api.patch(`/profiles/students/${encodeURIComponent(profileKey)}/`, profilePayload);
@@ -177,6 +173,7 @@ export const StudentProfileDialog = ({ open, row, onClose, onUpdated, batches: b
   const studentCourseId = profile?.course || '';
   const validBatches = (batches || []).filter((b) => {
     if (b.is_deleted) return false;
+    if (profile?.batch && b.id === profile.batch) return false; // exclude current
     const branchOk = !studentBranchId || b.branch === studentBranchId;
     const courseOk = !studentCourseId || b.course === studentCourseId;
     return branchOk && courseOk;
@@ -309,9 +306,6 @@ export const StudentProfileDialog = ({ open, row, onClose, onUpdated, batches: b
             <SectionTitle>Fee terms (INR)</SectionTitle>
             <Grid container spacing={2}>
               <Grid item xs={6} sm={3}><TextField label="Agreed Fee" type="number" fullWidth value={profileForm.agreed_fee} onChange={updateProfileField('agreed_fee')} /></Grid>
-              <Grid item xs={6} sm={3}><TextField label="Discount" type="number" fullWidth value={profileForm.discount_amount} onChange={updateProfileField('discount_amount')} /></Grid>
-              <Grid item xs={6} sm={3}><TextField label="Concession" type="number" fullWidth value={profileForm.concession_amount} onChange={updateProfileField('concession_amount')} /></Grid>
-              <Grid item xs={6} sm={3}><TextField label="Scholarship" type="number" fullWidth value={profileForm.scholarship_amount} onChange={updateProfileField('scholarship_amount')} /></Grid>
               <Grid item xs={12}><TextField label="Fee Notes" fullWidth multiline minRows={2} value={profileForm.fee_notes || ''} onChange={updateProfileField('fee_notes')} /></Grid>
             </Grid>
 
@@ -357,27 +351,53 @@ export const StudentProfileDialog = ({ open, row, onClose, onUpdated, batches: b
               <InfoRow label="Attendance" value={loadingAttendance ? 'Loading…' : (attendance?.percentage !== null && attendance?.percentage !== undefined ? `${attendance.percentage}% (${attendance.present || 0}/${attendance.total_sessions || 0} present)` : 'No attendance recorded')} />
             </Grid>
 
-            {/* Assign batch to unassigned student */}
-            {canEdit && !profile?.batch_name && (
+            {/* Batch groupings */}
+            <SectionTitle>Batches</SectionTitle>
+            <Grid container spacing={1.5}>
+              <Grid item xs={12} sm={6}>
+                <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700, textTransform: 'uppercase' }}>Ongoing Batch</Typography>
+                <Typography variant="body2" sx={{ fontWeight: 500 }}>{profile?.ongoing_batch ? `${profile.ongoing_batch.name} (${profile.ongoing_batch.code})` : 'No ongoing batch'}</Typography>
+                {profile?.ongoing_batch && (
+                  <Typography variant="caption" color="text.secondary">
+                    {profile.ongoing_batch.course_title || '—'}{profile.ongoing_batch.start_date ? ` · ${formatDate(profile.ongoing_batch.start_date)}–${formatDate(profile.ongoing_batch.end_date)}` : ''}
+                  </Typography>
+                )}
+              </Grid>
+              <Grid item xs={12} sm={6}>
+                <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700, textTransform: 'uppercase' }}>Pending Batches</Typography>
+                {(profile?.pending_batches || []).length === 0
+                  ? <Typography variant="body2" color="text.secondary">No pending batches</Typography>
+                  : (profile.pending_batches).map((b) => (
+                    <Typography key={b.enrolment_id || b.id} variant="body2">{b.name} ({b.code}){b.course_title ? ` · ${b.course_title}` : ''}{b.start_date ? ` · ${formatDate(b.start_date)}` : ''}</Typography>
+                  ))}
+              </Grid>
+              <Grid item xs={12}>
+                <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700, textTransform: 'uppercase' }}>Completed Batches</Typography>
+                {(profile?.completed_batches || []).length === 0
+                  ? <Typography variant="body2" color="text.secondary">No completed batches</Typography>
+                  : (profile.completed_batches).map((b) => (
+                    <Typography key={b.enrolment_id || b.id} variant="body2">{b.name} ({b.code}){b.course_title ? ` · ${b.course_title}` : ''}{b.end_date ? ` · ended ${formatDate(b.end_date)}` : ''}</Typography>
+                  ))}
+              </Grid>
+            </Grid>
+
+            {/* Assign / change batch */}
+            {canEdit && (
               <Box sx={{ mt: 2 }}>
-                <Button size="small" variant="outlined" startIcon={<GroupAdd />} onClick={() => { setAssignOpen(true); setAssignError(null); }}>
-                  Assign batch
+                <Button size="small" variant="outlined" startIcon={<GroupAdd />} onClick={() => { setAssignOpen(true); setAssignError(null); setAssignBatchId(profile?.batch || ''); }}>
+                  {profile?.batch_name ? 'Change batch' : 'Assign batch'}
                 </Button>
-                <Typography variant="caption" color="text.secondary" sx={{ ml: 1 }}>This student has no batch assigned.</Typography>
+                {!profile?.batch_name && <Typography variant="caption" color="text.secondary" sx={{ ml: 1 }}>This student has no batch assigned.</Typography>}
               </Box>
             )}
 
             <Divider sx={{ my: 2 }} />
-            <SectionTitle>Fee terms &amp; financial summary (read-only)</SectionTitle>
+            <SectionTitle>Financial summary (live, read-only)</SectionTitle>
             <Grid container spacing={1.5}>
-              <InfoRow label="Agreed Fee" value={money(profile?.agreed_fee)} />
-              <InfoRow label="Discount Amount" value={money(profile?.discount_amount)} />
-              <InfoRow label="Concession Amount" value={money(profile?.concession_amount)} />
-              <InfoRow label="Scholarship Amount" value={money(profile?.scholarship_amount)} />
-              <InfoRow label="Net Fee" value={money(profile?.net_fee ?? fee.net_fee)} />
-              <InfoRow label="Total Paid" value={money(profile?.total_paid ?? fee.total_paid)} />
-              <InfoRow label="Outstanding Balance" value={money(profile?.outstanding_balance ?? fee.outstanding_balance)} />
-              <InfoRow label="Next Due Date" value={formatDate(profile?.next_due_date ?? fee.next_due_date)} />
+              <InfoRow label="Agreed / Billed Fee" value={money(profile?.agreed_fee ?? fee.agreed_fee)} />
+              <InfoRow label="Fees Paid" value={money(profile?.total_paid ?? profile?.fees_paid ?? fee.total_paid)} />
+              <InfoRow label="Pending Balance" value={money(profile?.pending_balance ?? profile?.outstanding_balance ?? fee.pending_balance)} />
+              <InfoRow label="Next Due" value={formatDate(profile?.next_due_date ?? profile?.next_due ?? fee.next_due_date)} />
               <InfoRow label="Fee Status" value={profile?.fee_status ?? fee.fee_status} />
               {profile?.fee_notes && <InfoRow label="Fee Notes" value={profile.fee_notes} />}
             </Grid>
@@ -397,9 +417,9 @@ export const StudentProfileDialog = ({ open, row, onClose, onUpdated, batches: b
         )}
       </DialogActions>
 
-      {/* Assign batch dialog */}
+      {/* Assign / change batch dialog */}
       <Dialog open={assignOpen} onClose={() => !assignSaving && setAssignOpen(false)} maxWidth="xs" fullWidth>
-        <DialogTitle sx={{ fontWeight: 800 }}>Assign batch</DialogTitle>
+        <DialogTitle sx={{ fontWeight: 800 }}>{profile?.batch_name ? 'Change batch' : 'Assign batch'}</DialogTitle>
         <DialogContent>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
             Choose a valid batch for this student’s branch{studentCourseId ? ' and course' : ''}.
@@ -416,7 +436,7 @@ export const StudentProfileDialog = ({ open, row, onClose, onUpdated, batches: b
         <DialogActions>
           <Button onClick={() => setAssignOpen(false)} disabled={assignSaving}>Cancel</Button>
           <Button variant="contained" onClick={handleAssignBatch} disabled={assignSaving || !assignBatchId}>
-            {assignSaving ? 'Assigning…' : 'Assign'}
+            {assignSaving ? 'Saving…' : (profile?.batch_name ? 'Change batch' : 'Assign')}
           </Button>
         </DialogActions>
       </Dialog>

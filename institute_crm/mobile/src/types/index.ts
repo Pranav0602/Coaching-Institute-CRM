@@ -242,6 +242,24 @@ export interface BulkAttendanceEntry {
   remarks?: string;
 }
 
+export interface StudentBatchSummary {
+  id: string | null;
+  name: string | null;
+  code: string | null;
+  course_id: string | null;
+  course_title: string | null;
+  course_code: string | null;
+  branch_id: string | null;
+  branch_name: string | null;
+  start_date: string | null;
+  end_date: string | null;
+  enrolment_id: string | null;
+  enrolment_status: string | null;
+  enrolled_at: string | null;
+}
+
+export type EnrolmentStatus = 'ACTIVE' | 'PENDING' | 'COMPLETED' | 'DROPPED';
+
 export interface StudentProfile {
   id: string;
   user: string;
@@ -263,6 +281,23 @@ export interface StudentProfile {
   documents_url: string[];
   qr_payload: string;
   created_at: string;
+  // fee terms & live-derived summary (never cached on the profile)
+  agreed_fee?: string;
+  total_paid?: string;
+  /** Fees Paid; alias of `total_paid`. */
+  fees_paid?: string;
+  pending_balance?: string;
+  /** @deprecated Alias of `pending_balance`, retained for older clients. */
+  outstanding_balance?: string;
+  /** Net fee was removed; billed fee is `agreed_fee` / scheduled total. */
+  net_fee?: never;
+  next_due_date?: string | null;
+  next_due?: string | null;
+  fee_status?: string;
+  // batch groupings (source of truth: CourseEnrolment)
+  completed_batches?: StudentBatchSummary[];
+  pending_batches?: StudentBatchSummary[];
+  ongoing_batch?: StudentBatchSummary | null;
 }
 
 export interface StudentIdCard {
@@ -347,15 +382,54 @@ export interface Visitor {
   check_out: string | null;
 }
 
+export type InstallmentStatus = 'PENDING' | 'PARTIALLY_PAID' | 'PAID' | 'OVERDUE';
+
+export interface StudentFeeSummary {
+  currency: string;
+  agreed_fee: string;
+  billed_total: string;
+  scheduled_total: string;
+  total_paid: string;
+  /** Fees Paid; alias of `total_paid`. */
+  fees_paid: string;
+  pending_balance: string;
+  /** @deprecated Alias of `pending_balance`. */
+  outstanding_balance: string;
+  fee_notes: string | null;
+  next_due_date: string | null;
+  next_due: string | null;
+  fee_status: 'PAID' | 'PENDING' | 'PARTIALLY_PAID' | 'OVERDUE';
+}
+
+export interface StudentFeePlan {
+  id: string;
+  student: string;
+  student_name: string;
+  total_amount: string;
+  num_installments: number;
+  fee_structure: string | null;
+  created_by: string | null;
+  source: string;
+  notes: string | null;
+  installments: Installment[];
+  created_at: string;
+}
+
 export interface Installment {
   id: string;
   student: string;
   student_name: string;
-  fee_structure: string;
+  /** Legacy course-level structure; nullable. */
+  fee_structure: string | null;
+  /** Per-student fee plan this installment belongs to. */
+  fee_plan?: string | null;
   installment_number: number;
   due_date: string;
   amount: string;
-  status: 'PENDING' | 'PAID' | 'OVERDUE';
+  status: InstallmentStatus;
+  paid_amount?: string;
+  remaining_amount?: string;
+  overdue?: boolean;
 }
 
 export interface Receipt {
@@ -376,6 +450,8 @@ export interface Payment {
   reference_number: string;
   payment_date: string;
   recorded_by: string | null;
+  amount_updated_by?: string | null;
+  amount_updated_at?: string | null;
   receipt: Receipt | null;
 }
 

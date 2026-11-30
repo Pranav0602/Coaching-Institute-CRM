@@ -32,8 +32,12 @@ from institute_crm.scoping import (
 from institute_crm.utils import active
 
 STATUS_ACTIVE = "ACTIVE"
+STATUS_PENDING = "PENDING"
 STATUS_COMPLETED = "COMPLETED"
 STATUS_DROPPED = "DROPPED"
+
+#: Statuses that occupy a live slot for a student + course (not history).
+LIVE_STATUSES = (STATUS_ACTIVE, STATUS_PENDING)
 
 #: Roles that may enrol or transfer students.
 ENROLMENT_EDITORS = (
@@ -45,7 +49,10 @@ ENROLMENT_EDITORS = (
 
 #: Only these transitions are allowed. An enrolment is never moved back to ACTIVE by this
 #: API - re-admitting a student is a new enrolment, so the original record stays as history.
+#: PENDING is a scheduled future enrolment; it activates when the cohort starts or is
+#: explicitly activated, and it can be dropped before then.
 _ALLOWED_TRANSITIONS = {
+    STATUS_PENDING: {STATUS_ACTIVE, STATUS_DROPPED},
     STATUS_ACTIVE: {STATUS_COMPLETED, STATUS_DROPPED},
     STATUS_COMPLETED: set(),
     STATUS_DROPPED: set(),
@@ -183,11 +190,11 @@ class EnrolmentService:
                 student=student,
                 course=course,
                 batch=batch,
-                status=data.get("status") or STATUS_ACTIVE,
+                status=data.get("status") or EnrolmentService._default_status(batch),
                 softwares=data.get("softwares") or [],
             )
         except IntegrityError as exc:
-            # unique_together ('student', 'course') covers soft-deleted rows too.
+            # partial unique constraint: one live enrolment per student + course.
             raise ConflictError(
                 "This student has already been enrolled in that course.",
                 code="duplicate_enrolment",
@@ -219,40 +226,74 @@ class EnrolmentService:
         batch: Batch,
         ip_address: str | None = None,
     ) -> CourseEnrolment:
-        """Move a live enrolment into a different cohort of the same course."""
+        """Move a live enrolment into a different cohort of the same course.
+
+        **History-preserving.** The prior enrolment is *not* overwritten: it is
+        closed (status ``DROPPED``, row retained) and a *new* enrolment record is
+        opened in the target batch with the same live status. At most one live
+        enrolment per student + course remains (enforced by a partial unique
+        constraint), so there is never a conflicting active enrolment.
+        """
         assert_role(
             actor,
             ENROLMENT_EDITORS,
             message="Only admissions and administrative staff can transfer students.",
         )
-        if enrolment.status != STATUS_ACTIVE:
+        if enrolment.status not in LIVE_STATUSES:
             raise ConflictError(
-                "Only an active enrolment can be transferred.", code="enrolment_not_active"
+                "Only a live enrolment can be transferred.", code="enrolment_not_active"
             )
         if batch.pk == enrolment.batch_id:
             raise ConflictError(
                 "The student is already in that batch.", code="same_batch"
             )
 
+        student = enrolment.student
+        course = enrolment.course
+        previous_batch = enrolment.batch_id
+        previous_status = enrolment.status
+        previous_enrolment_id = enrolment.pk
+
         batch = Batch.objects.select_for_update().select_related("branch").get(pk=batch.pk)
-        EnrolmentService._assert_batch_matches_course(batch, enrolment.course)
-        EnrolmentService._assert_same_branch(enrolment.student, batch)
+        EnrolmentService._assert_batch_matches_course(batch, course)
+        EnrolmentService._assert_batch_active(batch)
+        EnrolmentService._assert_same_branch(student, batch)
         EnrolmentService._assert_actor_may_touch_batch(actor, batch)
+
+        # Close the old record first (keep it as history), then open the new one.
+        enrolment.status = STATUS_DROPPED
+        enrolment.save(update_fields=["status"])
+
         EnrolmentService._assert_capacity(batch)
 
-        previous = enrolment.batch_id
-        enrolment.batch = batch
-        enrolment.save(update_fields=["batch"])
-        EnrolmentService._sync_student_profile_batch(enrolment.student, batch)
+        try:
+            new_enrolment = CourseEnrolment.objects.create(
+                student=student,
+                course=course,
+                batch=batch,
+                status=previous_status,
+                softwares=list(enrolment.softwares or []),
+            )
+        except IntegrityError as exc:
+            raise ConflictError(
+                "This student has already been enrolled in that course.",
+                code="duplicate_enrolment",
+            ) from exc
+
+        EnrolmentService._sync_student_profile_batch(student, batch)
 
         audit.record_audit(
             actor=actor,
             action=audit.UPDATE,
-            instance=enrolment,
-            changes={"batch": {"from": str(previous), "to": str(batch.pk)}},
+            instance=new_enrolment,
+            changes={
+                "batch": {"from": str(previous_batch), "to": str(batch.pk)},
+                "transferred_from_enrolment": str(previous_enrolment_id),
+                "previous_enrolment_closed": {"status": {"from": previous_status, "to": STATUS_DROPPED}},
+            },
             ip_address=ip_address,
         )
-        return enrolment
+        return new_enrolment
 
     @staticmethod
     @transaction.atomic
@@ -436,8 +477,7 @@ class EnrolmentService:
     def _assert_no_live_enrolment(student: User, course) -> None:
         existing = (
             active(CourseEnrolment)
-            .filter(student=student, course=course)
-            .exclude(status=STATUS_DROPPED)
+            .filter(student=student, course=course, status__in=LIVE_STATUSES)
             .first()
         )
         if existing:
@@ -449,12 +489,32 @@ class EnrolmentService:
 
     @staticmethod
     def _assert_capacity(batch: Batch) -> None:
-        taken = active(CourseEnrolment).filter(batch=batch, status=STATUS_ACTIVE).count()
+        taken = active(CourseEnrolment).filter(batch=batch, status__in=LIVE_STATUSES).count()
         if taken >= batch.max_capacity:
             raise ConflictError(
                 f"Batch '{batch.name}' is full ({batch.max_capacity} seats).",
                 code="batch_full",
             )
+
+    @staticmethod
+    def _assert_batch_active(batch: Batch) -> None:
+        if getattr(batch, "is_deleted", False):
+            raise ValidationFailed(
+                f"Batch '{batch.name}' is not active.",
+                field_errors={"batch": ["Choose an active batch."]},
+                code="batch_inactive",
+            )
+
+    @staticmethod
+    def _default_status(batch: Batch) -> str:
+        """Scheduled future enrolments start as PENDING; otherwise ACTIVE."""
+        try:
+            from django.utils import timezone
+            if batch.start_date and batch.start_date > timezone.now().date():
+                return STATUS_PENDING
+        except Exception:
+            pass
+        return STATUS_ACTIVE
 
     @staticmethod
     def _sync_student_profile_batch(student: User, batch: Batch) -> None:

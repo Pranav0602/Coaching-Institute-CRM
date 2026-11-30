@@ -46,9 +46,7 @@ class StudentRosterTestCase(TestCase):
             secondary_phone='9123456780',
             batch=self.batch,
             agreed_fee=Decimal('100000.00'),
-            discount_amount=Decimal('5000.00'),
-            scholarship_amount=Decimal('10000.00'),
-            fee_notes='Approved 10k scholarship by director',
+            fee_notes='Custom fee terms agreed at admission',
         )
         self.enrolment = CourseEnrolment.objects.create(
             student=self.student_user,
@@ -103,10 +101,15 @@ class StudentRosterTestCase(TestCase):
 
     def test_serializer_exposes_computed_fee_summary(self):
         data = StudentProfileSerializer(self.profile).data
-        self.assertEqual(data['fee_notes'], 'Approved 10k scholarship by director')
-        self.assertEqual(data['net_fee'], '85000.00')
+        self.assertEqual(data['fee_notes'], 'Custom fee terms agreed at admission')
+        # scheduled total = 80000 (two 40000 installments); paid 15000.
         self.assertEqual(data['total_paid'], '15000.00')
-        self.assertEqual(data['outstanding_balance'], '65000.00')
+        self.assertEqual(data['pending_balance'], '65000.00')
+        self.assertEqual(data['outstanding_balance'], '65000.00')  # deprecated alias
+        self.assertNotIn('net_fee', data)
+        self.assertNotIn('discount_amount', data)
+        self.assertNotIn('concession_amount', data)
+        self.assertNotIn('scholarship_amount', data)
         self.assertEqual(data['fee_status'], 'PARTIALLY_PAID')
         self.assertEqual(
             data['next_due_date'],
@@ -137,8 +140,9 @@ class StudentRosterTestCase(TestCase):
             {'student_id': str(self.student_user.pk)},
         )
         self.assertEqual(res.status_code, 200)
-        self.assertEqual(res.data['fee_notes'], 'Approved 10k scholarship by director')
-        self.assertEqual(res.data['net_fee'], '85000.00')
+        self.assertEqual(res.data['fee_notes'], 'Custom fee terms agreed at admission')
+        self.assertNotIn('net_fee', res.data)
         self.assertEqual(res.data['total_paid'], '15000.00')
-        self.assertEqual(res.data['outstanding_balance'], '65000.00')
+        self.assertEqual(res.data['pending_balance'], '65000.00')
+        self.assertEqual(res.data['outstanding_balance'], '65000.00')  # deprecated alias
         self.assertEqual(res.data['fee_status'], 'PARTIALLY_PAID')
