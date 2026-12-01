@@ -365,14 +365,21 @@ class UserViewSet(viewsets.ModelViewSet):
         return UserSerializer
 
     def get_queryset(self):
+        params = self.request.query_params
+        # Multi-branch narrowing. Real clients send repeated `branch_ids`, an
+        # axios-style `branch_ids[]`, or a comma-joined value; accept all three.
+        branch_ids = (
+            params.getlist("branch_ids")
+            + params.getlist("branch_ids[]")
+        )
+        raw_branch_ids = params.get("branch_ids")
+        if raw_branch_ids and raw_branch_ids not in branch_ids:
+            branch_ids.append(raw_branch_ids)
         return UserService.filter_users(
             self.request.user,
-            role=self.request.query_params.get("role"),
-            branch_id=self.request.query_params.get("branch_id"),
-            branch_ids=(
-                self.request.query_params.getlist("branch_ids")
-                or self.request.query_params.get("branch_ids")
-            ),
+            role=params.get("role"),
+            branch_id=params.get("branch_id"),
+            branch_ids=branch_ids,
             search=self.request.query_params.get("search"),
             is_active=_bool_param(self.request.query_params.get("is_active")),
             name=self.request.query_params.get("name"),

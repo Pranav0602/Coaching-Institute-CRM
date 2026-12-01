@@ -333,7 +333,9 @@ export const StudentsPage = () => {
               onChange={(e) => {
                 const value = e.target.value;
                 const list = typeof value === 'string' ? value.split(',') : value;
-                setFilters({ ...filters, branch: isSuperAdmin ? list : list.slice(0, 1) });
+                const next = isSuperAdmin ? list : list.slice(0, 1);
+                // Branch scope changed: a previously chosen batch may not exist here.
+                setFilters((prev) => ({ ...prev, branch: next, batch: '' }));
               }}
               disabled={isReceptionDesk}
               helperText={isReceptionDesk ? 'Assigned branch' : (isSuperAdmin ? 'All branches, or pick one/more' : 'Limited to your branch')}
@@ -342,7 +344,7 @@ export const StudentsPage = () => {
             </TextField>
           </Grid>
           <Grid item xs={6} sm={3} md={2}>
-            <TextField select fullWidth size="small" label="Course" value={filters.course} onChange={(e) => setFilters({ ...filters, course: e.target.value })}>
+            <TextField select fullWidth size="small" label="Course" value={filters.course} onChange={(e) => setFilters((prev) => ({ ...prev, course: e.target.value, batch: '' }))}>
               <MenuItem value="">All</MenuItem>
               {courses.map((c) => <MenuItem key={c.id} value={c.id}>{c.title}</MenuItem>)}
             </TextField>

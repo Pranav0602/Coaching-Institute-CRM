@@ -88,17 +88,21 @@ class ProfileService:
 
     @staticmethod
     def _normalise_branch_ids(branch_id, branch_ids) -> list[str]:
-        """Accept ``branch_id`` (single) and ``branch_ids`` (list or comma string)."""
+        """Accept ``branch_id`` (single) and ``branch_ids`` (list or comma string).
+
+        Commas inside list elements (e.g. an axios ``branch_ids[]`` comma value
+        or repeated params) are split too; blanks are dropped. Filtering is
+        always *narrowing* on an already-scoped queryset.
+        """
         values: list[str] = []
         for raw in (branch_id, branch_ids):
             if raw in (None, '', [], ()):  # noqa: PLC1901 - explicit empty check
                 continue
-            if isinstance(raw, str):
-                values.extend(part.strip() for part in raw.split(','))
-            elif isinstance(raw, (list, tuple, set)):
-                values.extend(str(part).strip() for part in raw)
-            else:
-                values.append(str(raw).strip())
+            items = raw if isinstance(raw, (list, tuple, set)) else [raw]
+            for item in items:
+                if item is None:
+                    continue
+                values.extend(part.strip() for part in str(item).split(','))
         return [v for v in values if v]
 
     @staticmethod

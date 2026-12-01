@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Alert, Box, Button, CircularProgress, Dialog, DialogActions, DialogContent,
+  Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent,
   DialogTitle, IconButton, MenuItem, Paper, Snackbar, Stack, Table, TableBody,
   TableCell, TableHead, TablePagination, TableRow, TextField, Tooltip, Typography,
 } from '@mui/material';
@@ -9,10 +9,10 @@ import api from '../services/api';
 import { unwrapList } from '../services/api';
 import { useAuth, ROLES } from '../context/AuthContext';
 import { TeacherAssignmentsPanel } from '../components/teachers/TeacherAssignmentsPanel';
+import { STAFF_ROLES, filterStaffMembers, roleLabel } from '../components/teachers/staffFilters';
 
-const STAFF_ROLES = ['TEACHER', 'ADMISSION_COUNSELOR', 'ACCOUNTANT', 'RECEPTIONIST'];
-const roleLabel = (role) => role.replaceAll('_', ' ').toLowerCase().replace(/\b\w/g, (letter) => letter.toUpperCase());
 const emptyForm = { first_name: '', last_name: '', username: '', email: '', phone: '', role: '', password: '', branch: '' };
+const emptyFilters = { search: '', branch: [], role: '', status: '' };
 const responseData = (response) => response?.data ?? response;
 const errorMessage = (error) => {
   const data = error?.response?.data ?? error ?? {};
@@ -40,51 +40,55 @@ export const TeachersPage = () => {
   const [page, setPage] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(25);
 
-  // Staff filters. Branch is a list (multi for Super Admin); server scopes the rest.
-  const [filters, setFilters] = useState({ search: '', branch: [] });
+  // Staff filters. Branch is a list (multi for Super Admin); rest are server + client safe.
+  const [filters, setFilters] = useState(emptyFilters);
 
   const selectedBranches = Array.isArray(filters.branch) ? filters.branch : (filters.branch ? [filters.branch] : []);
+  const branchKey = selectedBranches.join(',');
 
+  const requestSeq = React.useRef(0);
   const loadStaff = useCallback(async () => {
+    const seq = ++requestSeq.current;
     setLoading(true);
     try {
       const params = {};
       if (selectedBranches.length === 1) params.branch_id = selectedBranches[0];
       else if (selectedBranches.length > 1) params.branch_ids = selectedBranches;
+      // Reuse the /accounts/users/ filters; combined server-side. Staff scope re-applied below.
+      // `search` is applied client-side so typing doesn't trigger a fetch per keystroke.
+      if (filters.role) params.role = filters.role;
+      if (filters.status === 'ACTIVE') params.is_active = true;
+      else if (filters.status === 'INACTIVE') params.is_active = false;
       const [usersResponse, rolesResponse, branchesResponse] = await Promise.all([
         api.get('/accounts/users/', { params }),
         api.get('/accounts/roles/'),
         api.get('/accounts/branches/').catch(() => ({ data: [] })),
       ]);
+      if (seq !== requestSeq.current) return; // a newer request superseded this one
       const users = responseData(usersResponse);
       const allRoles = responseData(rolesResponse);
       setStaff((Array.isArray(users) ? users : users.results || []).filter((u) => STAFF_ROLES.includes(u.role_code)));
       setRoles((Array.isArray(allRoles) ? allRoles : allRoles.results || []).filter((role) => STAFF_ROLES.includes(role.code)));
       setBranches(unwrapList(branchesResponse));
     } catch (error) {
+      if (seq !== requestSeq.current) return;
       setToast({ open: true, message: errorMessage(error), severity: 'error' });
     } finally {
-      setLoading(false);
+      if (seq === requestSeq.current) setLoading(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedBranches.join(',')]);
+  }, [branchKey, filters.role, filters.status]);
 
   useEffect(() => { loadStaff(); }, [loadStaff]);
 
-  const filteredStaff = useMemo(() => {
-    const term = filters.search.trim().toLowerCase();
-    const branchSel = selectedBranches;
-    return staff.filter((u) => {
-      if (branchSel.length && !branchSel.includes(u.branch)) return false;
-      if (!term) return true;
-      const haystack = [u.first_name, u.last_name, u.username, u.email, u.phone, u.role_name, u.branch_name].filter(Boolean).join(' ').toLowerCase();
-      return haystack.includes(term);
-    });
-  }, [staff, filters.search, selectedBranches.join(',')]); // eslint-disable-line react-hooks/exhaustive-deps
+  const filteredStaff = useMemo(
+    () => filterStaffMembers(staff, filters),
+    [staff, filters.search, filters.role, filters.status, branchKey], // eslint-disable-line react-hooks/exhaustive-deps
+  );
 
   const teacherCount = useMemo(() => filteredStaff.filter((u) => u.role_code === 'TEACHER').length, [filteredStaff]);
   const pagedStaff = useMemo(() => filteredStaff.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage), [filteredStaff, page, rowsPerPage]);
-  useEffect(() => { setPage(0); }, [filters.search, selectedBranches.join(',')]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setPage(0); }, [filters]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const updateForm = (field) => (event) => setForm((current) => ({ ...current, [field]: event.target.value }));
   const closeAddDialog = () => { if (!saving) { setAddOpen(false); setForm(emptyForm); } };
@@ -98,11 +102,11 @@ export const TeachersPage = () => {
     try {
       const payload = { ...form };
       if (!payload.branch) delete payload.branch;
-      const created = responseData(await api.post('/accounts/users/', payload));
-      setStaff((current) => [...current, created]);
+      responseData(await api.post('/accounts/users/', payload));
       setToast({ open: true, message: 'Staff member added.', severity: 'success' });
       setForm(emptyForm);
       setAddOpen(false);
+      await loadStaff();
     } catch (error) {
       setToast({ open: true, message: errorMessage(error), severity: 'error' });
     } finally {
@@ -125,18 +129,22 @@ export const TeachersPage = () => {
     }
   };
 
-  const clearFilters = () => setFilters({ search: '', branch: [] });
+  const updateFilter = (field, value) => setFilters((current) => ({ ...current, [field]: value }));
+  const clearFilters = () => setFilters({ search: '', branch: [], role: '', status: '' });
+
+  const title = isSuperAdmin ? 'Staff Members' : 'Teachers & Staff';
+  const subtitle = `Add and manage staff accounts${isSuperAdmin ? ' across branches' : ' for your branch'}.`;
 
   return <Box>
     <Box sx={{ mb: 3, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 2, flexWrap: 'wrap' }}>
-      <Box><Typography variant="h4" sx={{ fontWeight: 800 }}>Teachers & Staff</Typography><Typography color="text.secondary">Add and manage staff accounts{isSuperAdmin ? ' across branches' : ' for your branch'}.</Typography></Box>
-      <Stack direction="row" spacing={1}><Button variant="outlined" startIcon={<Refresh />} onClick={loadStaff} disabled={loading}>Refresh</Button><Button variant="contained" startIcon={<Add />} onClick={() => setAddOpen(true)}>Add staff member</Button></Stack>
+      <Box><Typography variant="h4" sx={{ fontWeight: 800 }}>{title}</Typography><Typography color="text.secondary">{subtitle}</Typography></Box>
+      <Stack direction="row" spacing={1}><Button variant="outlined" startIcon={<Refresh />} onClick={loadStaff} disabled={loading}>Refresh</Button><Button variant="contained" startIcon={<Add />} onClick={() => setAddOpen(true)} disabled={!canManage}>Add staff member</Button></Stack>
     </Box>
 
     {/* Staff filters */}
     <Paper sx={{ p: 2, mb: 2, borderRadius: 3 }}>
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
-        <TextField fullWidth size="small" label="Search name, email, role or branch" value={filters.search} onChange={(e) => setFilters({ ...filters, search: e.target.value })} />
+      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ flexWrap: 'wrap' }}>
+        <TextField fullWidth size="small" label="Search name, email, phone, role or branch" value={filters.search} onChange={(e) => updateFilter('search', e.target.value)} sx={{ minWidth: 220 }} />
         <TextField
           select
           size="small"
@@ -153,11 +161,20 @@ export const TeachersPage = () => {
           onChange={(e) => {
             const value = e.target.value;
             const list = typeof value === 'string' ? value.split(',') : value;
-            setFilters({ ...filters, branch: isSuperAdmin ? list : list.slice(0, 1) });
+            updateFilter('branch', isSuperAdmin ? list : list.slice(0, 1));
           }}
-          sx={{ minWidth: 240 }}
+          sx={{ minWidth: 200 }}
         >
           {branches.map((b) => <MenuItem key={b.id} value={b.id}>{b.name}</MenuItem>)}
+        </TextField>
+        <TextField select size="small" label="Staff role" value={filters.role} onChange={(e) => updateFilter('role', e.target.value)} sx={{ minWidth: 180 }}>
+          <MenuItem value="">All roles</MenuItem>
+          {(roles.length ? roles.map((r) => r.code) : STAFF_ROLES).map((code) => <MenuItem key={code} value={code}>{roleLabel(code)}</MenuItem>)}
+        </TextField>
+        <TextField select size="small" label="Status" value={filters.status} onChange={(e) => updateFilter('status', e.target.value)} sx={{ minWidth: 160 }}>
+          <MenuItem value="">All</MenuItem>
+          <MenuItem value="ACTIVE">Active</MenuItem>
+          <MenuItem value="INACTIVE">Inactive</MenuItem>
         </TextField>
         <Button onClick={clearFilters}>Clear filters</Button>
       </Stack>
@@ -166,8 +183,8 @@ export const TeachersPage = () => {
     <Paper sx={{ overflow: 'hidden' }}>
       {loading ? <Box sx={{ display: 'flex', justifyContent: 'center', py: 8 }}><CircularProgress /></Box> : filteredStaff.length === 0 ?
         <Box sx={{ textAlign: 'center', py: 7 }}><PersonOff sx={{ fontSize: 44, color: 'text.disabled' }} /><Typography variant="h6" sx={{ mt: 1 }}>No staff members found</Typography><Typography color="text.secondary">Adjust filters or use “Add staff member”.</Typography></Box> :
-        <Table><TableHead><TableRow><TableCell sx={{ fontWeight: 700 }}>Name</TableCell><TableCell sx={{ fontWeight: 700 }}>Role</TableCell><TableCell sx={{ fontWeight: 700 }}>Branch</TableCell><TableCell sx={{ fontWeight: 700 }}>Email</TableCell><TableCell sx={{ fontWeight: 700 }}>Phone</TableCell><TableCell align="right" sx={{ fontWeight: 700 }}>Actions</TableCell></TableRow></TableHead><TableBody>
-          {pagedStaff.map((user) => <TableRow hover key={user.id}><TableCell>{`${user.first_name} ${user.last_name}`.trim() || user.username}</TableCell><TableCell>{user.role_name || roleLabel(user.role_code)}</TableCell><TableCell>{user.branch_name || '—'}</TableCell><TableCell>{user.email}</TableCell><TableCell>{user.phone || '—'}</TableCell><TableCell align="right">{canManage && <Tooltip title="Delete staff member"><IconButton color="error" onClick={() => setRemoving(user)} aria-label={`Delete ${user.username}`}><DeleteOutline /></IconButton></Tooltip>}</TableCell></TableRow>)}
+        <Table><TableHead><TableRow><TableCell sx={{ fontWeight: 700 }}>Name</TableCell><TableCell sx={{ fontWeight: 700 }}>Role</TableCell><TableCell sx={{ fontWeight: 700 }}>Branch</TableCell><TableCell sx={{ fontWeight: 700 }}>Email</TableCell><TableCell sx={{ fontWeight: 700 }}>Phone</TableCell><TableCell sx={{ fontWeight: 700 }}>Status</TableCell><TableCell align="right" sx={{ fontWeight: 700 }}>Actions</TableCell></TableRow></TableHead><TableBody>
+          {pagedStaff.map((user) => <TableRow hover key={user.id}><TableCell>{`${user.first_name} ${user.last_name}`.trim() || user.username}</TableCell><TableCell>{user.role_name || roleLabel(user.role_code)}</TableCell><TableCell>{user.branch_name || '—'}</TableCell><TableCell>{user.email}</TableCell><TableCell>{user.phone || '—'}</TableCell><TableCell><Chip size="small" label={user.is_active === false ? 'Inactive' : 'Active'} color={user.is_active === false ? 'default' : 'success'} /></TableCell><TableCell align="right">{canManage && <Tooltip title="Delete staff member"><IconButton color="error" onClick={() => setRemoving(user)} aria-label={`Delete ${user.username}`}><DeleteOutline /></IconButton></Tooltip>}</TableCell></TableRow>)}
         </TableBody></Table>}
       {!loading && filteredStaff.length > 0 && (
         <TablePagination

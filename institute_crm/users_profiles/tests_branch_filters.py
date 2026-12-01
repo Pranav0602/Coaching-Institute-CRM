@@ -94,6 +94,21 @@ class BranchFilterTests(APITestCase):
         self.assertIn('sc', names)
         self.assertNotIn('sb', names)
 
+    def test_super_admin_student_filter_multi_branch_axios_bracket(self):
+        # axios serialises arrays as branch_ids[]=a&branch_ids[]=b
+        self.client.force_authenticate(self.super_admin)
+        url = (reverse('student-profile-list')
+               + f"?branch_ids%5B%5D={self.branch_a.pk}&branch_ids%5B%5D={self.branch_b.pk}")
+        res = self.client.get(url)
+        names = {row['user_detail']['username'] for row in (res.data['data'] if isinstance(res.data, dict) else res.data)}
+        self.assertEqual(names, {'sa', 'sb'})
+
+    def test_super_admin_student_filter_multi_branch_comma_joined(self):
+        self.client.force_authenticate(self.super_admin)
+        res = self.client.get(reverse('student-profile-list'), {'branch_ids': f"{self.branch_a.pk},{self.branch_b.pk}"})
+        names = {row['user_detail']['username'] for row in (res.data['data'] if isinstance(res.data, dict) else res.data)}
+        self.assertEqual(names, {'sa', 'sb'})
+
     def test_super_admin_teachers_branch_filter(self):
         self.client.force_authenticate(self.super_admin)
         res = self.client.get(reverse('teacher-profile-list'), {'branch_id': str(self.branch_a.pk)})

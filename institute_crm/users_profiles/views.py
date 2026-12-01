@@ -37,12 +37,17 @@ class StudentProfileViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         params = self.request.query_params
+        # Repeated `branch_ids`, axios-style `branch_ids[]`, or comma-joined.
+        branch_ids = params.getlist('branch_ids') + params.getlist('branch_ids[]')
+        raw_branch_ids = params.get('branch_ids')
+        if raw_branch_ids and raw_branch_ids not in branch_ids:
+            branch_ids.append(raw_branch_ids)
         return ProfileService.filter_students(
             self.request.user,
             batch_id=params.get('batch_id'),
             course_id=params.get('course_id'),
             branch_id=params.get('branch_id'),
-            branch_ids=params.getlist('branch_ids') or params.get('branch_ids'),
+            branch_ids=branch_ids,
             search=params.get('search'),
         )
 
@@ -199,10 +204,15 @@ class TeacherProfileViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         params = self.request.query_params
+        # Repeated `branch_ids`, axios-style `branch_ids[]`, or comma-joined.
+        branch_ids = params.getlist('branch_ids') + params.getlist('branch_ids[]')
+        raw_branch_ids = params.get('branch_ids')
+        if raw_branch_ids and raw_branch_ids not in branch_ids:
+            branch_ids.append(raw_branch_ids)
         return ProfileService.filter_teachers(
             self.request.user,
             branch_id=params.get('branch_id'),
-            branch_ids=params.getlist('branch_ids') or params.get('branch_ids'),
+            branch_ids=branch_ids,
             search=params.get('search'),
         )
 

@@ -49,7 +49,8 @@ export const Sidebar = ({ open, onClose }) => {
           { text: 'Assignments & Submissions', icon: <Assignment />, path: '/assignments' },
           { text: 'Exams & Performance', icon: <Quiz />, path: '/exams' },
           { text: 'Knowledge Base', icon: <LibraryBooks />, path: '/knowledge-base' },
-          { text: 'User Access & Roles', icon: <People />, path: '/users' },
+          { text: 'Students Directory', icon: <People />, path: '/students' },
+          { text: 'Staff Members', icon: <Badge />, path: '/teachers' },
           { text: 'Financial Accounts', icon: <AttachMoney />, path: '/finance' },
           { text: 'Reports & Analytics', icon: <Analytics />, path: '/reports' },
         ];

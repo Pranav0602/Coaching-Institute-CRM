@@ -35,6 +35,28 @@ from institute_crm.exceptions import (
 
 logger = logging.getLogger("institute_crm.accounts")
 
+
+def normalise_id_list(raw: Any) -> list[str]:
+    """Flatten a multi-value id filter into clean string ids.
+
+    Accepts a repeated query param (list), an axios ``name[]`` list, a
+    comma-joined string, or commas inside list elements; strips whitespace and
+    drops empties. Used only to *narrow* an already visibility-scoped queryset.
+    """
+    if raw in (None, "", [], ()):  # noqa: PLC1901 - explicit empty check
+        return []
+    items = raw if isinstance(raw, (list, tuple, set)) else [raw]
+    ids: list[str] = []
+    for item in items:
+        if item is None:
+            continue
+        for part in str(item).split(","):
+            part = part.strip()
+            if part:
+                ids.append(part)
+    return ids
+
+
 #: Fields a user may edit on their own profile. Deliberately excludes role, branch,
 #: is_active and is_staff - privilege changes go through `UserService.update_user`,
 #: which is permission-gated.
@@ -108,11 +130,13 @@ class UserService:
             queryset = queryset.filter(role__code=role)
         if branch_id:
             queryset = queryset.filter(branch_id=branch_id)
-        # Optional multi-branch narrowing (Super Admin). Only ever narrows; the
-        # visibility scope above already bounds what a non-global caller can see.
+        # Optional multi-branch narrowing. Only ever narrows; the visibility
+        # scope above already bounds what a non-global caller can see, so a
+        # caller can never widen reach by passing a branch filter. Accepts a
+        # repeated query param, an axios `branch_ids[]`, a comma-joined string,
+        # or a list; blanks and commas inside elements are normalised out.
         if branch_ids:
-            ids = branch_ids.split(",") if isinstance(branch_ids, str) else list(branch_ids)
-            ids = [str(v).strip() for v in ids if str(v).strip()]
+            ids = normalise_id_list(branch_ids)
             if ids:
                 queryset = queryset.filter(branch_id__in=ids)
         if is_active is not None:

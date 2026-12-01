@@ -66,7 +66,7 @@ const DashboardRouter = () => {
   }
 };
 
-const RequireRole = ({ children, allowed }) => {
+export const RequireRole = ({ children, allowed }) => {
   const { activeRole } = useAuth();
   if (!allowed.includes(activeRole)) {
     return <Navigate to="/" replace />;
