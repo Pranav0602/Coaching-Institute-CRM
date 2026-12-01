@@ -3,13 +3,14 @@ import { useNavigate } from 'react-router-dom';
 import {
   AppBar, Toolbar, Typography, IconButton, Box, Avatar, Menu, MenuItem,
   Chip, Tooltip, Divider, Badge, Popover, List, ListItem, ListItemText,
-  Button, CircularProgress
+  Button, CircularProgress, Select, FormControl, InputLabel
 } from '@mui/material';
 import {
   Menu as MenuIcon, Brightness4, Brightness7, Notifications,
-  ExitToApp, Person, Send
+  ExitToApp, Person, Send, Business
 } from '@mui/icons-material';
 import { useAuth, ROLES } from '../../context/AuthContext';
+import { useBranch } from '../../context/BranchContext';
 import api, { unwrapList, unwrapData } from '../../services/api';
 import { SendBatchNotificationModal } from '../notifications/SendBatchNotificationModal';
 
@@ -35,6 +36,14 @@ export const Navbar = ({ onToggleSidebar }) => {
   const navigate = useNavigate();
 
   const canSend = [ROLES.SUPER_ADMIN, ROLES.BRANCH_ADMIN, ROLES.TEACHER].includes(activeRole);
+  const isSuperAdmin = activeRole === ROLES.SUPER_ADMIN;
+  const {
+    branches,
+    selectedBranchId,
+    selectedBranch,
+    setSelectedBranchId,
+    loading: branchesLoading,
+  } = useBranch() || {};
 
   const fetchNotifications = useCallback(async () => {
     setLoadingNotifs(true);
@@ -129,7 +138,47 @@ export const Navbar = ({ onToggleSidebar }) => {
               GRAPHIX TECHNOLOGY CRM
             </Typography>
           </Box>
-          <Chip label={user?.branch_name || "Main Branch"} color="primary" variant="outlined" size="small" sx={{ borderRadius: 2, ml: 1 }} />
+          {isSuperAdmin ? (
+            <FormControl
+              size="small"
+              sx={{ minWidth: { xs: 160, sm: 220 }, ml: 1 }}
+              disabled={branchesLoading || !branches?.length}
+            >
+              <InputLabel id="navbar-branch-select-label">Branch</InputLabel>
+              <Select
+                labelId="navbar-branch-select-label"
+                id="navbar-branch-select"
+                value={selectedBranchId || ''}
+                label="Branch"
+                onChange={(e) => setSelectedBranchId(e.target.value)}
+                startAdornment={<Business sx={{ mr: 1, fontSize: 18, color: 'text.secondary' }} />}
+                renderValue={(value) => {
+                  const match = (branches || []).find((b) => String(b.id) === String(value));
+                  return match ? match.name : 'Select a branch';
+                }}
+                sx={{ borderRadius: 2 }}
+                MenuProps={{ PaperProps: { sx: { maxHeight: 320 } } }}
+              >
+                {(branches || []).map((branch) => (
+                  <MenuItem key={branch.id} value={String(branch.id)}>
+                    {branch.name}{branch.code ? ` (${branch.code})` : ''}
+                  </MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+          ) : (
+            <Chip label={user?.branch_name || "Main Branch"} color="primary" variant="outlined" size="small" sx={{ borderRadius: 2, ml: 1 }} />
+          )}
+          {isSuperAdmin && selectedBranch && (
+            <Chip
+              icon={<Business />}
+              label={`Branch: ${selectedBranch.name}`}
+              color="primary"
+              variant="outlined"
+              size="small"
+              sx={{ borderRadius: 2, display: { xs: 'none', md: 'inline-flex' } }}
+            />
+          )}
         </Box>
 
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>

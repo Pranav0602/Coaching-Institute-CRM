@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { ThemeProvider, CssBaseline } from '@mui/material';
 import { AuthProvider, useAuth, ROLES } from './context/AuthContext';
+import { BranchProvider } from './context/BranchContext';
 import { getAppTheme } from './theme/theme';
 import { MainLayout } from './components/layout/MainLayout';
 import { Login } from './pages/Login';
@@ -207,7 +208,9 @@ export default function App() {
   return (
     <BrowserRouter>
       <AuthProvider>
-        <AppContent />
+        <BranchProvider>
+          <AppContent />
+        </BranchProvider>
       </AuthProvider>
     </BrowserRouter>
   );

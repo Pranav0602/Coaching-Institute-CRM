@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Grid, Card, CardContent, Typography, Box, Button, Chip, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Paper, LinearProgress
 } from '@mui/material';
@@ -10,6 +10,7 @@ import {
   Chart as ChartJS, CategoryScale, LinearScale, PointElement, LineElement, BarElement, Title, Tooltip, Legend
 } from 'chart.js';
 import api, { unwrapData } from '../../services/api';
+import { useBranch } from '../../context/BranchContext';
 import { Alert } from '@mui/material';
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, BarElement, Title, Tooltip, Legend);
@@ -19,21 +20,40 @@ export const SuperAdminDashboard = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
-  const fetchDashboard = () => {
+  // Branch selection lives in the top navigation bar (BranchContext); every section
+  // below renders from this single selected branch. No per-section branch filters,
+  // and nothing is shown across all branches at once.
+  const { selectedBranchId, selectedBranch, loading: branchesLoading } = useBranch() || {};
+
+  // Monotonic request id: a slower response for a previously selected branch can
+  // never overwrite the data of the currently selected branch.
+  const requestSeq = useRef(0);
+
+  const fetchDashboard = useCallback(() => {
+    // Never fetch unscoped data: wait until a concrete branch is selected.
+    if (!selectedBranchId) {
+      requestSeq.current += 1;
+      setData(null);
+      setLoading(false);
+      return;
+    }
+    const seq = ++requestSeq.current;
     setLoading(true);
     setError(null);
-    api.get('/analytics/dashboard/')
-      .then((res) => setData(unwrapData(res)))
+    api.get('/analytics/dashboard/', { params: { branch_id: selectedBranchId } })
+      .then((res) => { if (seq === requestSeq.current) setData(unwrapData(res)); })
       .catch((err) => {
+        if (seq !== requestSeq.current) return;
         setError(err?.detail || 'Could not load dashboard analytics. Please make sure the API is running.');
         setData(null);
       })
-      .finally(() => setLoading(false));
-  };
+      .finally(() => { if (seq === requestSeq.current) setLoading(false); });
+  }, [selectedBranchId]);
 
-  useEffect(() => { fetchDashboard(); }, []);
+  // Reload every section together whenever the selected branch changes.
+  useEffect(() => { fetchDashboard(); }, [fetchDashboard]);
 
-  if (loading) {
+  if (branchesLoading || loading) {
     return (
       <Box sx={{ py: 4 }}>
         <LinearProgress />
@@ -44,8 +64,20 @@ export const SuperAdminDashboard = () => {
     );
   }
 
+  if (!selectedBranchId) {
+    return (
+      <Box sx={{ py: 4 }}>
+        <Typography variant="h6" sx={{ fontWeight: 700, mb: 1 }}>Select a branch</Typography>
+        <Typography variant="body2" color="text.secondary">
+          Choose a branch from the dropdown in the top navigation bar to view its dashboard data.
+        </Typography>
+      </Box>
+    );
+  }
+
   const cards = data?.cards || {};
   const branchPerformance = data?.charts?.branch_performance || [];
+  const recentActivity = data?.charts?.recent_activity || [];
 
   const lineChartData = {
     labels: data?.charts?.growth_and_revenue?.map((d) => d.month) || [],
@@ -78,7 +110,11 @@ export const SuperAdminDashboard = () => {
       <Box sx={{ mb: 3, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <Box>
           <Typography variant="h4" sx={{ fontWeight: 800 }}>Super Admin Enterprise Dashboard</Typography>
-          <Typography color="text.secondary">Multi-branch operations, revenue analytics, and system performance</Typography>
+          <Typography color="text.secondary">
+            {selectedBranch
+              ? `Showing data for ${selectedBranch.name}${selectedBranch.code ? ` (${selectedBranch.code})` : ''}`
+              : 'Branch operations, revenue analytics, and system performance'}
+          </Typography>
         </Box>
         <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
           <Button size="small" variant="outlined" onClick={fetchDashboard} disabled={loading}>Refresh</Button>
@@ -132,7 +168,9 @@ export const SuperAdminDashboard = () => {
                   : `${cards.todays_attendance_pct}%`}
               </Typography>
               <Typography variant="caption" sx={{ color: cards.todays_attendance_pct === null ? 'text.secondary' : 'text.secondary', fontWeight: 700 }}>
-                {cards.todays_attendance_pct === null ? 'No data yet' : 'Across ' + (branchPerformance.length || 0) + ' branches'}
+                {cards.todays_attendance_pct === null
+                  ? 'No data yet'
+                  : (selectedBranch ? `At ${selectedBranch.name}` : 'At this branch')}
               </Typography>
             </CardContent>
           </Card>
@@ -173,7 +211,9 @@ export const SuperAdminDashboard = () => {
 
         <Grid item xs={12} md={5}>
           <Card sx={{ p: 2.5 }}>
-            <Typography variant="h6" sx={{ mb: 2 }}>Revenue by Branch Campus</Typography>
+            <Typography variant="h6" sx={{ mb: 2 }}>
+              Revenue by Branch Campus{selectedBranch ? ` — ${selectedBranch.name}` : ''}
+            </Typography>
             <Box sx={{ height: 300 }}>
               {branchPerformance.length > 0 ? (
                 <Bar data={barChartData} options={{ responsive: true, maintainAspectRatio: false }} />
@@ -187,20 +227,43 @@ export const SuperAdminDashboard = () => {
         </Grid>
       </Grid>
 
+      {/* Recent Activity: scoped to the selected branch */}
+      <Card sx={{ p: 2.5, mb: 3 }}>
+        <Typography variant="h6" sx={{ mb: 2 }}>
+          Recent Activity{selectedBranch ? ` — ${selectedBranch.name}` : ''}
+        </Typography>
+        {recentActivity.length === 0 ? (
+          <Typography variant="body2" color="text.secondary">No recent activity for this branch.</Typography>
+        ) : (
+          recentActivity.map((item) => (
+            <Box key={item.id} sx={{ py: 1, borderBottom: '1px solid', borderColor: 'divider', '&:last-child': { borderBottom: 0 } }}>
+              <Typography variant="body2" sx={{ fontWeight: 600 }}>{item.title}</Typography>
+              <Typography variant="caption" color="text.secondary">
+                {[item.detail, item.batch, item.branch, item.date].filter(Boolean).join(' · ')}
+              </Typography>
+            </Box>
+          ))
+        )}
+      </Card>
+
       {/* Batch Progress Quick Pulse */}
       <Card sx={{ p: 2.5, mb: 3, borderLeft: '4px solid #6366F1' }}>
         <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <Box>
             <Typography variant="h6" sx={{ fontWeight: 700 }}>Batch Progress Quick Pulse</Typography>
-            <Typography variant="body2" color="text.secondary">Timeline, attendance, assignments and exam health across all branches.</Typography>
+            <Typography variant="body2" color="text.secondary">
+              Timeline, attendance, assignments and exam health{selectedBranch ? ` for ${selectedBranch.name}` : ''}.
+            </Typography>
           </Box>
           <Button variant="contained" href="/batches">Open Batches Progress</Button>
         </Box>
       </Card>
 
-      {/* Multi-branch Table */}
+      {/* Branch table: scoped to the selected branch */}
       <Card sx={{ p: 2.5 }}>
-        <Typography variant="h6" sx={{ mb: 2 }}>Branch Campus Performance Matrix</Typography>
+        <Typography variant="h6" sx={{ mb: 2 }}>
+          Branch Campus Performance Matrix{selectedBranch ? ` — ${selectedBranch.name}` : ''}
+        </Typography>
         <TableContainer component={Paper} elevation={0}>
           <Table>
             <TableHead>

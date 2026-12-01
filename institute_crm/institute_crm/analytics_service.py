@@ -28,7 +28,7 @@ from django.utils import timezone
 
 from academics.models import Attendance, Course, CourseEnrolment, Lecture
 from academics.services import BatchService
-from accounts.models import Role, User
+from accounts.models import Branch, Role, User
 from assignments_exams.models import Exam, Result
 from crm_leads.models import Admission, Lead
 from finance.models import Installment, Payment
@@ -74,6 +74,18 @@ def _has_role(actor, allowed) -> bool:
     return is_global(actor) or getattr(actor, "role_code", None) in allowed
 
 
+def _narrow_branch(queryset, branch_path: str, branch_id):
+    """Narrow an already-scoped queryset to one branch.
+
+    Applied *after* :func:`scope_to_branch`, so it can only shrink the result -
+    a caller can never widen its scope by passing ``branch_id``. An unknown
+    branch id simply matches nothing (fails closed).
+    """
+    if not branch_id:
+        return queryset
+    return queryset.filter(**{f"{branch_path}_id": branch_id})
+
+
 class DashboardAnalyticsService:
     """Read-only cross-app aggregation for the dashboard.
 
@@ -83,19 +95,27 @@ class DashboardAnalyticsService:
     """
 
     @staticmethod
-    def dashboard(actor: User, *, months: int = 6) -> dict:
+    def dashboard(actor: User, *, months: int = 6, branch_id=None) -> dict:
         today = timezone.localdate()
         months = max(1, min(int(months or 6), 24))
+        branch_id = str(branch_id).strip() if branch_id else None
 
         batches = BatchService.visible_batches(actor)
+        if branch_id:
+            # Narrow-only: visible_batches has already applied the caller's scope.
+            batches = batches.filter(branch_id=branch_id)
         batch_ids = list(batches.values_list("id", flat=True))
 
         payload = {
             "generated_at": timezone.now(),
-            "scope": DashboardAnalyticsService._scope(actor, batch_count=len(batch_ids)),
-            "cards": DashboardAnalyticsService._cards(actor, batch_ids=batch_ids, today=today),
+            "scope": DashboardAnalyticsService._scope(
+                actor, batch_count=len(batch_ids), branch_id=branch_id
+            ),
+            "cards": DashboardAnalyticsService._cards(
+                actor, batch_ids=batch_ids, today=today, branch_id=branch_id
+            ),
             "charts": DashboardAnalyticsService._charts(
-                actor, batch_ids=batch_ids, today=today, months=months
+                actor, batch_ids=batch_ids, today=today, months=months, branch_id=branch_id
             ),
         }
         return payload
@@ -103,30 +123,51 @@ class DashboardAnalyticsService:
     # ------------------------------------------------------------------- parts
 
     @staticmethod
-    def _scope(actor: User, *, batch_count: int) -> dict:
-        branch = getattr(actor, "branch", None)
+    def _scope(actor: User, *, batch_count: int, branch_id=None) -> dict:
+        actor_branch = getattr(actor, "branch", None)
+        if branch_id:
+            # The caller explicitly narrowed to one branch; report that scope honestly.
+            branch_name = (
+                active(Branch).filter(pk=branch_id).values_list("name", flat=True).first()
+            )
+            resolved_id = str(branch_id)
+            all_branches = False
+        else:
+            branch_name = actor_branch.name if actor_branch else None
+            resolved_id = str(actor_branch.pk) if actor_branch else None
+            all_branches = is_global(actor)
         return {
             "role": getattr(actor, "role_code", None),
-            "branch_id": str(branch.pk) if branch else None,
-            "branch_name": branch.name if branch else None,
-            "all_branches": is_global(actor),
+            "branch_id": resolved_id,
+            "branch_name": branch_name,
+            "all_branches": all_branches,
             "visible_batches": batch_count,
             "shows_finance": _has_role(actor, FINANCE_VIEWERS),
         }
 
     @staticmethod
-    def _cards(actor: User, *, batch_ids: list, today: date) -> dict:
+    def _cards(actor: User, *, batch_ids: list, today: date, branch_id=None) -> dict:
         cards = {
-            "total_students": scope_to_branch(
-                active(User).filter(role__code=Role.STUDENT, is_active=True), actor
+            "total_students": _narrow_branch(
+                scope_to_branch(
+                    active(User).filter(role__code=Role.STUDENT, is_active=True), actor
+                ),
+                "branch",
+                branch_id,
             ).count(),
-            "total_teachers": scope_to_branch(
-                active(User).filter(role__code=Role.TEACHER, is_active=True), actor
+            "total_teachers": _narrow_branch(
+                scope_to_branch(
+                    active(User).filter(role__code=Role.TEACHER, is_active=True), actor
+                ),
+                "branch",
+                branch_id,
             ).count(),
-            "active_batches": BatchService.filter_batches(actor, status="running").count(),
+            "active_batches": BatchService.filter_batches(
+                actor, branch_id=branch_id, status="running"
+            ).count(),
             "active_courses": (
                 active(Course).count()
-                if is_global(actor)
+                if is_global(actor) and not branch_id
                 else active(Course).filter(batches__id__in=batch_ids).distinct().count()
             ),
             "upcoming_exams": active(Exam)
@@ -136,20 +177,30 @@ class DashboardAnalyticsService:
         cards.update(DashboardAnalyticsService._attendance_card(batch_ids=batch_ids, today=today))
 
         if _has_role(actor, OPERATIONS_VIEWERS):
-            leads = scope_to_branch(active(Lead), actor)
+            leads = _narrow_branch(scope_to_branch(active(Lead), actor), "branch", branch_id)
             cards["open_leads"] = leads.exclude(
                 stage__in=[Lead.STAGE_ADMITTED, Lead.STAGE_LOST]
             ).count()
             cards["admissions_this_month"] = (
-                scope_to_branch(active(Admission), actor, branch_path="batch__branch")
+                _narrow_branch(
+                    scope_to_branch(active(Admission), actor, branch_path="batch__branch"),
+                    "batch__branch",
+                    branch_id,
+                )
                 .filter(admission_date__gte=today.replace(day=1))
                 .count()
             )
 
         if _has_role(actor, FINANCE_VIEWERS):
-            payments = scope_to_branch(active(Payment), actor, branch_path="student__branch")
-            installments = scope_to_branch(
-                active(Installment), actor, branch_path="student__branch"
+            payments = _narrow_branch(
+                scope_to_branch(active(Payment), actor, branch_path="student__branch"),
+                "student__branch",
+                branch_id,
+            )
+            installments = _narrow_branch(
+                scope_to_branch(active(Installment), actor, branch_path="student__branch"),
+                "student__branch",
+                branch_id,
             )
             collected_total = _money_sum(payments)
             collected_month = _money_sum(
@@ -204,7 +255,9 @@ class DashboardAnalyticsService:
         }
 
     @staticmethod
-    def _charts(actor: User, *, batch_ids: list, today: date, months: int) -> dict:
+    def _charts(
+        actor: User, *, batch_ids: list, today: date, months: int, branch_id=None
+    ) -> dict:
         charts = {
             "course_popularity": DashboardAnalyticsService._course_popularity(batch_ids),
             "attendance_trend": DashboardAnalyticsService._attendance_trend(
@@ -213,30 +266,70 @@ class DashboardAnalyticsService:
         }
 
         if _has_role(actor, OPERATIONS_VIEWERS):
-            charts["lead_funnel"] = DashboardAnalyticsService._lead_funnel(actor)
+            charts["lead_funnel"] = DashboardAnalyticsService._lead_funnel(
+                actor, branch_id=branch_id
+            )
             charts["growth_and_revenue"] = DashboardAnalyticsService._growth_and_revenue(
-                actor, today=today, months=months
+                actor, today=today, months=months, branch_id=branch_id
             )
 
         if is_global(actor):
-            charts["branch_performance"] = DashboardAnalyticsService._branch_performance()
+            charts["branch_performance"] = DashboardAnalyticsService._branch_performance(
+                branch_id=branch_id
+            )
 
         if _has_role(actor, (Role.SUPER_ADMIN, Role.BRANCH_ADMIN, Role.TEACHER)):
             charts["exam_performance"] = DashboardAnalyticsService._exam_performance(batch_ids)
 
+        charts["recent_activity"] = DashboardAnalyticsService._recent_activity(
+            actor, branch_id=branch_id
+        )
+
         return charts
+
+    # ------------------------------------------------------------ activity
+
+    @staticmethod
+    def _recent_activity(actor: User, *, branch_id=None, limit: int = 10) -> list[dict]:
+        """Branch-scoped recent-activity list: the latest admissions.
+
+        Same scoping as every other section - scope to the caller first, then narrow
+        to the selected branch; nothing from another branch can appear.
+        """
+        admissions = (
+            _narrow_branch(
+                scope_to_branch(active(Admission), actor, branch_path="batch__branch"),
+                "batch__branch",
+                branch_id,
+            )
+            .select_related("student_user", "course", "batch", "batch__branch")
+            .order_by("-admission_date", "-created_at")[:limit]
+        )
+        return [
+            {
+                "id": str(admission.pk),
+                "type": "admission",
+                "title": admission.student_user.get_full_name() or admission.student_user.username,
+                "detail": admission.course.title if admission.course_id else "",
+                "branch": admission.batch.branch.name if admission.batch_id else "",
+                "batch": admission.batch.name if admission.batch_id else "",
+                "admission_number": admission.admission_number,
+                "date": admission.admission_date,
+            }
+            for admission in admissions
+        ]
 
     # ------------------------------------------------------------------ series
 
     @staticmethod
-    def _lead_funnel(actor: User) -> list[dict]:
+    def _lead_funnel(actor: User, *, branch_id=None) -> list[dict]:
         """Every stage in pipeline order, including the empty ones.
 
         Stages with no leads have to appear or the funnel chart silently changes shape from
         one day to the next.
         """
         counts = dict(
-            scope_to_branch(active(Lead), actor)
+            _narrow_branch(scope_to_branch(active(Lead), actor), "branch", branch_id)
             .values_list("stage")
             .annotate(count=Count("id"))
         )
@@ -246,13 +339,19 @@ class DashboardAnalyticsService:
         ]
 
     @staticmethod
-    def _growth_and_revenue(actor: User, *, today: date, months: int) -> list[dict]:
+    def _growth_and_revenue(
+        actor: User, *, today: date, months: int, branch_id=None
+    ) -> list[dict]:
         """Admissions and collections per month, in two grouped queries."""
         window = _month_starts(months, ending=today)
         start = window[0]
 
         admissions = dict(
-            scope_to_branch(active(Admission), actor, branch_path="batch__branch")
+            _narrow_branch(
+                scope_to_branch(active(Admission), actor, branch_path="batch__branch"),
+                "batch__branch",
+                branch_id,
+            )
             .filter(admission_date__gte=start)
             .annotate(bucket=TruncMonth("admission_date"))
             .values_list("bucket")
@@ -263,7 +362,11 @@ class DashboardAnalyticsService:
         revenue: dict[date, Decimal] = {}
         if shows_money:
             buckets = (
-                scope_to_branch(active(Payment), actor, branch_path="student__branch")
+                _narrow_branch(
+                    scope_to_branch(active(Payment), actor, branch_path="student__branch"),
+                    "student__branch",
+                    branch_id,
+                )
                 .filter(payment_date__date__gte=start)
                 .annotate(bucket=TruncMonth("payment_date"))
                 .values_list("bucket")
@@ -337,32 +440,35 @@ class DashboardAnalyticsService:
         return series
 
     @staticmethod
-    def _branch_performance() -> list[dict]:
+    def _branch_performance(*, branch_id=None) -> list[dict]:
         """Super-admin only: the branch league table, built from real rows.
 
         Three separate aggregates rather than one join-heavy query, because joining students,
         payments and enrolments in a single statement multiplies the rows and inflates every
-        sum.
+        sum. When ``branch_id`` names one branch, the table narrows to that single row -
+        never another branch's numbers.
         """
-        from accounts.models import Branch
+        branches = active(Branch).order_by("name")
+        if branch_id:
+            branches = branches.filter(pk=branch_id)
+        branch_ids = list(branches.values_list("pk", flat=True))
 
-        students = dict(
-            active(User)
-            .filter(role__code=Role.STUDENT, is_active=True, branch__isnull=False)
-            .values_list("branch_id")
-            .annotate(count=Count("id"))
+        students_qs = active(User).filter(
+            role__code=Role.STUDENT, is_active=True, branch__isnull=False
         )
+        revenue_qs = active(Payment).filter(student__branch__isnull=False)
+        enrolments_qs = active(CourseEnrolment).filter(status="ACTIVE")
+        if branch_id:
+            students_qs = students_qs.filter(branch_id__in=branch_ids)
+            revenue_qs = revenue_qs.filter(student__branch_id__in=branch_ids)
+            enrolments_qs = enrolments_qs.filter(batch__branch_id__in=branch_ids)
+
+        students = dict(students_qs.values_list("branch_id").annotate(count=Count("id")))
         revenue = dict(
-            active(Payment)
-            .filter(student__branch__isnull=False)
-            .values_list("student__branch_id")
-            .annotate(total=Sum("amount"))
+            revenue_qs.values_list("student__branch_id").annotate(total=Sum("amount"))
         )
         enrolments = dict(
-            active(CourseEnrolment)
-            .filter(status="ACTIVE")
-            .values_list("batch__branch_id")
-            .annotate(count=Count("id"))
+            enrolments_qs.values_list("batch__branch_id").annotate(count=Count("id"))
         )
 
         table = [
@@ -373,7 +479,7 @@ class DashboardAnalyticsService:
                 "active_enrolments": enrolments.get(branch.pk, 0),
                 "revenue": revenue.get(branch.pk, ZERO),
             }
-            for branch in active(Branch).order_by("name")
+            for branch in branches
         ]
         table.sort(key=lambda row: row["revenue"], reverse=True)
         return table
