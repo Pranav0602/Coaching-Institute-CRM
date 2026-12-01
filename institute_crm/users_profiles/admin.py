@@ -5,7 +5,7 @@ from users_profiles.models import StudentProfile
 
 @admin.register(StudentProfile)
 class StudentProfileAdmin(admin.ModelAdmin):
-    list_display = ['reg_no', 'user', 'get_branch', 'course', 'batch', 'admission_status', 'get_phone', 'secondary_phone', 'agreed_fee']
+    list_display = ['reg_no', 'user', 'get_branch', 'course', 'batch', 'college_name', 'admission_status', 'get_phone', 'secondary_phone', 'agreed_fee']
     search_fields = [
         'reg_no',
         'user__username',
@@ -15,6 +15,7 @@ class StudentProfileAdmin(admin.ModelAdmin):
         'secondary_phone',
         'guardian_name',
         'guardian_phone',
+        'college_name',
     ]
     list_filter = ['gender', 'batch', 'course', 'admission_status', 'is_deleted']
 

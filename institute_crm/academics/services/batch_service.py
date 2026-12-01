@@ -30,13 +30,23 @@ from institute_crm.scoping import (
 )
 from institute_crm.utils import active
 
-#: Roles that may create or reshape cohorts.
+#: Roles that may create or reshape cohorts (edit, assign teachers, delete).
 BATCH_EDITORS = Role.ADMIN_ROLES
+
+#: Roles that may CREATE a batch. Batch creation is deliberately a separate,
+#: creation-specific permission from `BATCH_EDITORS` (editing, teacher
+#: assignment and deletion stay administrator-only): receptionists may open the
+#: Create Batch page and submit valid creation requests, in their own branch.
+BATCH_CREATORS = (*BATCH_EDITORS, Role.RECEPTIONIST)
 
 #: Roles whose view of batches is limited to their own branch (everyone except super admin).
 _TEACHER = Role.TEACHER
 _STUDENT = Role.STUDENT
 _PARENT = Role.PARENT
+
+
+def _role_code(actor) -> str | None:
+    return getattr(actor, "role_code", None)
 
 
 class BatchService:
@@ -157,7 +167,8 @@ class BatchService:
     @staticmethod
     @transaction.atomic
     def create_batch(*, actor: User, data: dict, ip_address: str | None = None) -> Batch:
-        assert_role(actor, BATCH_EDITORS, message="Only administrators can create batches.")
+        # Creation-specific permission (BATCH_CREATORS): admins + receptionist.
+        assert_role(actor, BATCH_CREATORS, message="Only administrators or receptionists can create batches.")
 
         payload = dict(data)
         teacher_ids = payload.pop("teacher_ids", None)
@@ -168,7 +179,20 @@ class BatchService:
                 teacher_ids = [
                     str(getattr(item, "pk", item)) for item in alias
                 ]
+        # Batch creation permission does NOT grant teacher-assignment permission.
+        # Only administrators (BATCH_EDITORS) may assign teachers; a receptionist
+        # submitting teacher IDs in a create request is rejected. Retain current
+        # teacher validation + assignment for authorized administrators.
+        if teacher_ids:
+            from institute_crm.exceptions import PermissionDeniedError
+
+            if not is_global(actor) and _role_code(actor) not in BATCH_EDITORS:
+                raise PermissionDeniedError(
+                    "You do not have permission to assign teachers to a batch.",
+                    code="role_not_permitted",
+                )
         # A non-global caller's branch is imposed, not accepted from the request body.
+        # (A receptionist cannot choose or write another branch.)
         payload["branch"] = resolve_write_branch(actor, payload.get("branch"))
 
         code = BatchService._normalise_code(payload.get("code"))

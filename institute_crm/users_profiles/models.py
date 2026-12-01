@@ -55,6 +55,9 @@ class StudentProfile(BaseModel):
     # Source roster labels retained when a spreadsheet does not provide enough
     # information to link the student to a catalog course or campus safely.
     academic_branch = models.CharField(max_length=20, blank=True, null=True)
+    #: The student's college (free text). NOT linked to the CRM `Branch` model;
+    #: blank when unknown. Optional for all existing and new records.
+    college_name = models.CharField(max_length=200, blank=True, default='')
     source_course_label = models.CharField(max_length=150, blank=True, null=True)
     source_softwares = models.TextField(blank=True, null=True)
     batch = models.ForeignKey('academics.Batch', on_delete=models.SET_NULL, null=True, blank=True, related_name='students')

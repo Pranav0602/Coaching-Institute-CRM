@@ -10,6 +10,7 @@ from django.db import transaction
 from django.db.models import Q, QuerySet
 
 from accounts.models import Role, User
+from institute_crm import audit
 from users_profiles.models import StudentProfile, TeacherProfile, ParentProfile, StudentParent
 
 logger = logging.getLogger('institute_crm.profiles')
@@ -237,6 +238,7 @@ class ProfileService:
         'documents_url',
         'guardian_name', 'guardian_phone', 'guardian_relationship',
         'agreed_fee', 'fee_notes',
+        'college_name',
     })
 
     @staticmethod
@@ -305,9 +307,21 @@ class ProfileService:
         batch_provided = 'batch' in data
         new_batch = data.get('batch')
 
+        # `college_name` is optional text; a blank or null value clears it.
+        if 'college_name' in payload:
+            value = payload['college_name']
+            payload['college_name'] = ('' if value is None else str(value)).strip()[:200]
+
+        changes = audit.diff_fields(profile, payload)
         for field, value in payload.items():
             setattr(profile, field, value)
         profile.save()
+
+        if changes:
+            audit.record_audit(
+                actor=actor, action=audit.UPDATE, instance=profile, model_name='StudentProfile',
+                changes=changes,
+            )
 
         if batch_provided:
             ProfileService.assign_batch(

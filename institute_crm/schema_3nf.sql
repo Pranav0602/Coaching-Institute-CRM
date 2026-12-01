@@ -117,6 +117,7 @@ CREATE TABLE student_profiles (
     address TEXT,
     emergency_contact VARCHAR(20),
     secondary_phone VARCHAR(20),
+    college_name VARCHAR(200) NOT NULL DEFAULT '',
     guardian_name VARCHAR(150),
     guardian_phone VARCHAR(20),
     guardian_relationship VARCHAR(50),

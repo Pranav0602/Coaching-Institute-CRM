@@ -95,6 +95,49 @@ class StudentProfileViewSet(viewsets.ModelViewSet):
         )
         return Response(StudentProfileSerializer(updated, context={'request': request}).data)
 
+    def edit_enrolment(self, request, pk=None, enrolment_id=None):
+        """Correct an existing enrolment's batch and/or status (profile staff).
+
+        Server-enforced: authorized profile-editing role + branch scope; target
+        batch activity/course/branch/capacity + one-live-enrolment checks; uses
+        a transaction + row locks; preserves history; synchronizes
+        ``StudentProfile.batch``; returns updated profile + all three groupings.
+        Client cannot write computed group fields or ``StudentProfile.batch``.
+        """
+        from academics.models import CourseEnrolment
+        from academics.services.enrolment_service import EnrolmentService
+        from institute_crm.audit import client_ip
+
+        ProfileService.assert_student_profile_editor(request.user)
+        profile = self.get_object()
+        data = request.data if isinstance(request.data, dict) else {}
+
+        enrolment = (
+            CourseEnrolment.objects.filter(
+                pk=enrolment_id, is_deleted=False, student_id=profile.user_id,
+            ).first()
+        )
+        if enrolment is None:
+            from rest_framework import status as _status
+            return Response(
+                {'detail': 'Enrolment not found.'}, status=_status.HTTP_404_NOT_FOUND,
+            )
+
+        batch_provided = 'batch' in data
+        status_provided = 'status' in data
+        updated_enrolment = EnrolmentService.edit_profile_enrolment(
+            actor=request.user,
+            enrolment=enrolment,
+            batch=data.get('batch'),
+            status=data.get('status'),
+            batch_provided=batch_provided,
+            status_provided=status_provided,
+            ip_address=client_ip(request),
+        )
+
+        profile.refresh_from_db()
+        return Response(StudentProfileSerializer(profile, context={'request': request}).data)
+
     def cancel_admission(self, request, pk=None):
         """Mark a student's admission cancelled (with optional reason)."""
         ProfileService.assert_student_admin(request.user)

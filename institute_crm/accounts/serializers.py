@@ -126,6 +126,8 @@ class StudentCreateSerializer(serializers.Serializer):
     address = serializers.CharField(required=False, allow_blank=True)
     secondary_phone = serializers.CharField(required=False, allow_blank=True)
     reg_no = serializers.CharField(required=False, allow_blank=True)
+    # optional student college text; not linked to the CRM Branch model
+    college_name = serializers.CharField(required=False, allow_blank=True, allow_null=True, max_length=200)
 
     # guardian
     guardian_name = serializers.CharField(required=False, allow_blank=True)

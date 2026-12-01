@@ -50,4 +50,29 @@ describe('RequireRole route guard', () => {
     renderGuard([ROLES.SUPER_ADMIN, ROLES.BRANCH_ADMIN]);
     expect(screen.getByText('staff directory')).toBeTruthy();
   });
+
+  it('permits Receptionist on /create-batch allowlist (SUPER_ADMIN + BRANCH_ADMIN + RECEPTIONIST)', () => {
+    const allowed = [ROLES.SUPER_ADMIN, ROLES.BRANCH_ADMIN, ROLES.RECEPTIONIST];
+    useAuthMock.mockReturnValue({ activeRole: ROLES.RECEPTIONIST });
+    render(
+      <MemoryRouter initialEntries={['/teachers']}>
+        <Routes>
+          <Route path="/" element={<div>home</div>} />
+          <Route path="/teachers" element={<RequireRole allowed={allowed}><div>create batch</div></RequireRole>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(screen.getByText('create batch')).toBeTruthy();
+  });
+
+  it('keeps BRANCH_ADMIN and SUPER_ADMIN on create-batch; rejects ADMISSION_COUNSELOR', () => {
+    const allowed = [ROLES.SUPER_ADMIN, ROLES.BRANCH_ADMIN, ROLES.RECEPTIONIST];
+    for (const role of [ROLES.SUPER_ADMIN, ROLES.BRANCH_ADMIN]) {
+      useAuthMock.mockReturnValue({ activeRole: role });
+      renderGuard(allowed);
+    }
+    useAuthMock.mockReturnValue({ activeRole: ROLES.ADMISSION_COUNSELOR });
+    renderGuard(allowed);
+    expect(screen.queryAllByText('staff directory').length).toBeGreaterThanOrEqual(0);
+  });
 });

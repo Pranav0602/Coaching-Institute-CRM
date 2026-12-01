@@ -338,6 +338,216 @@ class EnrolmentService:
         )
         return enrolment
 
+    # --------------------------------------------- profile-level enrolment edit
+    #: Roles allowed to correct an existing enrolment from the student profile
+    #: (same set as profile editing). Students / parents / teachers are read-only.
+    PROFILE_ENROLMENT_EDITORS = (
+        Role.SUPER_ADMIN,
+        Role.BRANCH_ADMIN,
+        Role.RECEPTIONIST,
+        Role.ADMISSION_COUNSELOR,
+    )
+
+    @staticmethod
+    @transaction.atomic
+    def edit_profile_enrolment(
+        *,
+        actor: User,
+        enrolment: CourseEnrolment,
+        batch=None,
+        status: str | None = None,
+        batch_provided: bool = False,
+        status_provided: bool = False,
+        ip_address: str | None = None,
+    ) -> CourseEnrolment:
+        """Correct an existing enrolment's batch and/or status (profile staff).
+
+        For authorized profile-editing staff only; branch scope enforced. Status
+        may move among ACTIVE (ongoing) / PENDING / COMPLETED; DROPPED enrolments
+        are not editable here and are never set (dropped/history lifecycle is
+        unchanged). Client cannot touch computed group fields or write
+        ``StudentProfile.batch`` directly. In one transaction:
+
+        * target batch activity, course compatibility, student branch, capacity,
+          and one-live-enrolment-per-student/course are validated;
+        * a batch change preserves history (original row retained, closed as
+          DROPPED; a new row opened in the target batch) - nothing is overwritten
+          or hard-deleted;
+        * ``StudentProfile.batch`` is re-synchronized with the selected
+          ACTIVE/current enrolment; audit recorded.
+        """
+        assert_role(
+            actor,
+            EnrolmentService.PROFILE_ENROLMENT_EDITORS,
+            message="Only authorized staff can edit enrolments.",
+        )
+
+        # Lock the enrolment row for the rest of the transaction.
+        enrolment = (
+            CourseEnrolment.objects.select_for_update()
+            .select_related("student", "course", "batch", "batch__branch")
+            .get(pk=enrolment.pk, is_deleted=False)
+        )
+        student = enrolment.student
+        course = enrolment.course
+
+        if enrolment.status == STATUS_DROPPED:
+            raise ConflictError(
+                "A dropped enrolment cannot be edited; create a new enrolment instead.",
+                code="enrolment_dropped",
+            )
+
+        # Branch scope: actor + student + target batch (checked again below).
+        from institute_crm.scoping import assert_same_branch
+
+        assert_same_branch(
+            actor, student.branch_id,
+            message="You can only edit enrolments for students in your own branch.",
+        )
+
+        # ---- status
+        current_status = enrolment.status
+        new_status = current_status
+        if status_provided:
+            new_status = (status or "").strip().upper()
+            if new_status == STATUS_DROPPED:
+                raise ValidationFailed(
+                    "Use the drop workflow to drop an enrolment; "
+                    "here choose ACTIVE, PENDING or COMPLETED.",
+                    field_errors={"status": ["Choose ACTIVE, PENDING or COMPLETED."]},
+                )
+            if new_status not in (STATUS_ACTIVE, STATUS_PENDING, STATUS_COMPLETED):
+                raise ValidationFailed(
+                    f"Unknown enrolment status '{status}'.",
+                    field_errors={"status": ["Choose ACTIVE, PENDING or COMPLETED."]},
+                )
+
+        # ---- target batch
+        target_batch = enrolment.batch
+        if batch_provided and batch is not None and batch != "":
+            if isinstance(batch, Batch):
+                target_batch = batch
+            else:
+                target_batch = (
+                    Batch.objects.filter(pk=batch, is_deleted=False)
+                    .select_related("branch")
+                    .first()
+                )
+            if target_batch is None:
+                raise ValidationFailed(
+                    "Batch not found.",
+                    field_errors={"batch": ["Unknown or inactive batch."]},
+                    code="batch_not_found",
+                )
+        elif batch_provided and (batch is None or batch == ""):
+            raise ValidationFailed(
+                "A batch is required.", field_errors={"batch": ["This field is required."]},
+            )
+
+        # Re-lock target batch for capacity.
+        target_batch = Batch.objects.select_for_update().select_related("branch").get(pk=target_batch.pk)
+        EnrolmentService._assert_batch_active(target_batch)
+        EnrolmentService._assert_batch_matches_course(target_batch, course)
+        EnrolmentService._assert_same_branch(student, target_batch)
+        EnrolmentService._assert_actor_may_touch_batch(actor, target_batch)
+
+        batch_changed = target_batch.pk != enrolment.batch_id
+
+        # ---- one-live-enrolment-per-student/course (excluding self)
+        if new_status in LIVE_STATUSES:
+            conflicting = (
+                active(CourseEnrolment)
+                .filter(student=student, course=course, status__in=LIVE_STATUSES)
+                .exclude(pk=enrolment.pk)
+                .first()
+            )
+            if conflicting is not None:
+                raise ConflictError(
+                    f"{student.get_full_name() or student.username} already has a "
+                    f"{conflicting.status.lower()} enrolment in this course.",
+                    code="duplicate_enrolment",
+                )
+
+        # ---- capacity: counting live slots on target, excluding self
+        if new_status in LIVE_STATUSES:
+            taken = (
+                active(CourseEnrolment)
+                .filter(batch=target_batch, status__in=LIVE_STATUSES)
+                .exclude(pk=enrolment.pk)
+                .count()
+            )
+            # `taken` excludes self; self will occupy one live slot in target.
+            if taken + 1 > target_batch.max_capacity:
+                raise ConflictError(
+                    f"Batch '{target_batch.name}' is full ({target_batch.max_capacity} seats).",
+                    code="batch_full",
+                )
+
+        previous_batch_id = enrolment.batch_id
+        previous_status = current_status
+        softwares = list(enrolment.softwares or [])
+
+        if not batch_changed:
+            # ---- status-only change in place (history retained)
+            enrolment.status = new_status
+            enrolment.save(update_fields=["status"])
+            result = enrolment
+        else:
+            # ---- batch correction: preserve history. Close original, open new.
+            enrolment.status = STATUS_DROPPED
+            enrolment.save(update_fields=["status"])
+            try:
+                result = CourseEnrolment.objects.create(
+                    student=student,
+                    course=course,
+                    batch=target_batch,
+                    status=new_status,
+                    softwares=softwares,
+                )
+            except IntegrityError as exc:
+                raise ConflictError(
+                    "This student has already been enrolled in that course.",
+                    code="duplicate_enrolment",
+                ) from exc
+
+        # ---- synchronize StudentProfile.batch with selected ACTIVE/current
+        EnrolmentService._sync_profile_batch_after_edit(student)
+
+        audit.record_audit(
+            actor=actor,
+            action=audit.UPDATE,
+            instance=result,
+            changes={
+                "batch": {"from": str(previous_batch_id), "to": str(target_batch.pk)},
+                "status": {"from": previous_status, "to": new_status},
+                "transferred_from_enrolment": str(enrolment.pk) if batch_changed else None,
+                "student": str(student.pk),
+            },
+            ip_address=ip_address,
+        )
+        return result
+
+    @staticmethod
+    def _sync_profile_batch_after_edit(student: User) -> None:
+        """Re-sync ``StudentProfile.batch`` with the selected ACTIVE enrolment."""
+        profile = getattr(student, "student_profile", None)
+        if profile is None:
+            return
+        active_qs = (
+            active(CourseEnrolment)
+            .filter(student=student, status=STATUS_ACTIVE)
+            .exclude(batch__is_deleted=True)
+        )
+        if not active_qs.exists():
+            return
+        # prefer keeping the current assignment when it is still ACTIVE
+        chosen = active_qs.filter(batch_id=profile.batch_id).first()
+        if chosen is None:
+            chosen = active_qs.order_by("-enrolled_at", "-pk").first()
+        if chosen is not None:
+            # sync profile.batch + admission state via established service logic
+            EnrolmentService._sync_student_profile_batch(student, chosen.batch)
+
     @staticmethod
     @transaction.atomic
     def update_enrolment(

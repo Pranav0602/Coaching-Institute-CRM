@@ -26,6 +26,11 @@ urlpatterns = [
         name='student-profile-id-card',
     ),
     re_path(
+        r'^students/(?P<pk>.+)/enrolments/(?P<enrolment_id>[^/]+)/edit/$',
+        student_action_view({'post': 'edit_enrolment', 'patch': 'edit_enrolment'}),
+        name='student-profile-edit-enrolment',
+    ),
+    re_path(
         r'^students/(?P<pk>.+)/cancel-admission/$',
         student_action_view({'post': 'cancel_admission'}),
         name='student-profile-cancel-admission',

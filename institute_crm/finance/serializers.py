@@ -119,6 +119,27 @@ class CreateFeePlanSerializer(serializers.Serializer):
     replace_existing = serializers.BooleanField(required=False, default=False)
 
 
+class UpdateInstallmentInputSerializer(serializers.Serializer):
+    """One edited schedule row for :class:`UpdateFeePlanSerializer`.
+
+    `id` optionally identifies an existing installment to revise in place (its
+    payment/refund history is preserved). Server re-validates everything; only
+    due_date + amount are editable, installment_number is recomputed.
+    """
+    id = serializers.UUIDField(required=False, allow_null=True)
+    due_date = serializers.DateField()
+    amount = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=0)
+    installment_number = serializers.IntegerField(required=False, min_value=1)
+
+
+class UpdateFeePlanSerializer(serializers.Serializer):
+    """Coherent whole-schedule update for one already-registered student."""
+    student_id = serializers.UUIDField()
+    num_installments = serializers.IntegerField(required=False, min_value=1)
+    installments = UpdateInstallmentInputSerializer(many=True, allow_empty=False)
+    notes = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+
+
 class StudentFeePlanSerializer(serializers.ModelSerializer):
     student_name = serializers.CharField(source='student.get_full_name', read_only=True)
     installments = InstallmentSerializer(many=True, read_only=True)

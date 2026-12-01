@@ -61,6 +61,13 @@ class StudentProfileSerializer(serializers.ModelSerializer):
     enrollment_number = serializers.CharField(source='reg_no', read_only=True)
     user = serializers.PrimaryKeyRelatedField(read_only=True)
 
+    # `college_name` is editable optional text; blank round-trips cleanly and
+    # existing clients can omit it. Not linked to `Branch`.
+    college_name = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True, default='',
+        max_length=200,
+    )
+
     # ---- roster columns (workbook headings) -------------------------------
     # BRANCH, REG NO, STUDENT NAME, MOB.NO, COURSE, SOFTWARES. Reuses existing
     # relationships: name/phone from the linked user, branch from user/batch,
@@ -109,6 +116,7 @@ class StudentProfileSerializer(serializers.ModelSerializer):
             'id', 'user', 'user_detail', 'reg_no', 'enrollment_number', 'dob',
             'gender', 'blood_group', 'address', 'emergency_contact',
             'secondary_phone', 'course', 'course_code', 'academic_branch',
+            'college_name',
             'source_course_label', 'source_softwares', 'batch', 'batch_name',
             'batch_code', 'documents_url', 'qr_payload',
             'guardian_name', 'guardian_phone', 'guardian_relationship', 'guardian',

@@ -121,7 +121,7 @@ const AppContent = () => {
             <Route
               path="/create-batch"
               element={
-                <RequireRole allowed={[ROLES.BRANCH_ADMIN]}>
+                <RequireRole allowed={[ROLES.SUPER_ADMIN, ROLES.BRANCH_ADMIN, ROLES.RECEPTIONIST]}>
                   <CreateBatchPage />
                 </RequireRole>
               }

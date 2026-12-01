@@ -19,6 +19,7 @@ const EMPTY_FORM = {
   course: '',
   batch: '',
   reg_no: '',
+  college_name: '',
   guardian_name: '',
   guardian_phone: '',
   guardian_relationship: '',
@@ -228,6 +229,9 @@ export const AddStudentModal = ({
           </Grid>
           <Grid item xs={12} sm={6}>
             <TextField label="REG NO" fullWidth value={form.reg_no} onChange={setField('reg_no')} helperText="Leave blank to auto-generate." />
+          </Grid>
+          <Grid item xs={12} sm={6}>
+            <TextField label="College Name" fullWidth value={form.college_name} onChange={setField('college_name')} helperText="Optional. The student's college." />
           </Grid>
           <Grid item xs={12}>
             <TextField

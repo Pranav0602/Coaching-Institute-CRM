@@ -6,6 +6,8 @@ import {
 import { Edit, Print, Save, Close, GroupAdd } from '@mui/icons-material';
 import api from '../../services/api';
 import { useAuth, ROLES } from '../../context/AuthContext';
+import { InstallmentScheduleSection } from './InstallmentScheduleSection';
+import { EnrolmentEditDialog } from './EnrolmentEditDialog';
 
 const money = (value) => {
   if (value === null || value === undefined || value === '') return '—';
@@ -48,14 +50,18 @@ const EDIT_ROLES = [ROLES.RECEPTIONIST, ROLES.ADMISSION_COUNSELOR, ROLES.BRANCH_
 // created_at, audit, admission_status, is_deleted...) are intentionally omitted.
 const emptyProfileForm = {
   dob: '', gender: 'MALE', blood_group: '', address: '', emergency_contact: '',
-  secondary_phone: '', course: '', academic_branch: '', source_course_label: '',
-  source_softwares: '', documents_url: '', guardian_name: '', guardian_phone: '',
+  secondary_phone: '', course: '', academic_branch: '', college_name: '',
+  source_course_label: '', source_softwares: '', documents_url: '', guardian_name: '', guardian_phone: '',
   guardian_relationship: '', agreed_fee: 0, fee_notes: '',
 };
 
 export const StudentProfileDialog = ({ open, row, onClose, onUpdated, batches: batchesProp }) => {
   const { user: currentUser } = useAuth();
   const canEdit = EDIT_ROLES.includes(currentUser?.role_code);
+  // Installment-schedule editing: every internal-staff role with student access;
+  // students/parents read-only. API re-enforces. (Separate from profile editing.)
+  const scheduleRole = currentUser?.role_code;
+  const canEditSchedule = !!scheduleRole && ![ROLES.STUDENT, ROLES.PARENT].includes(scheduleRole);
 
   const [attendance, setAttendance] = useState(null);
   const [loadingAttendance, setLoadingAttendance] = useState(false);
@@ -74,8 +80,12 @@ export const StudentProfileDialog = ({ open, row, onClose, onUpdated, batches: b
   const [batches, setBatches] = useState(batchesProp || []);
   const [assignError, setAssignError] = useState(null);
 
+  // Enrolment editing (profile-editing staff); updated profile returned by server
+  const [editedProfile, setEditedProfile] = useState(null);
+  const [enrolEdit, setEnrolEdit] = useState(null);
+
   const user = row?.user || {};
-  const profile = row?.profile || {};
+  const profile = { ...(row?.profile || {}), ...(editedProfile || {}) };
   const profileKey = profile?.id || profile?.reg_no;
 
   useEffect(() => {
@@ -98,6 +108,8 @@ export const StudentProfileDialog = ({ open, row, onClose, onUpdated, batches: b
     return () => { cancelled = true; };
   }, [open, user?.id]);
 
+  useEffect(() => { setEditedProfile(null); }, [row?.profile?.id, row?.profile?.reg_no, open]);
+
   useEffect(() => {
     if (!open) return;
     setProfileForm({
@@ -109,6 +121,7 @@ export const StudentProfileDialog = ({ open, row, onClose, onUpdated, batches: b
       secondary_phone: profile.secondary_phone || '',
       course: profile.course || '',
       academic_branch: profile.academic_branch || '',
+      college_name: profile.college_name || '',
       source_course_label: profile.source_course_label || '',
       source_softwares: profile.source_softwares || '',
       documents_url: Array.isArray(profile.documents_url) ? profile.documents_url.join('\n') : (profile.documents_url || ''),
@@ -153,6 +166,8 @@ export const StudentProfileDialog = ({ open, row, onClose, onUpdated, batches: b
         ['dob', 'blood_group', 'address', 'emergency_contact', 'secondary_phone', 'course', 'academic_branch',
           'source_course_label', 'source_softwares', 'guardian_name', 'guardian_phone', 'guardian_relationship', 'fee_notes']
           .forEach((k) => { if (profilePayload[k] === '') profilePayload[k] = null; });
+        // college_name is optional text; blank round-trips cleanly (no null conversion needed)
+        if (profilePayload.college_name === null) profilePayload.college_name = '';
         ['agreed_fee'].forEach((k) => {
           profilePayload[k] = Number(profilePayload[k] || 0);
         });
@@ -296,6 +311,7 @@ export const StudentProfileDialog = ({ open, row, onClose, onUpdated, batches: b
                 </TextField>
               </Grid>
               <Grid item xs={12} sm={6}><TextField label="Academic Branch" fullWidth value={profileForm.academic_branch || ''} onChange={updateProfileField('academic_branch')} /></Grid>
+              <Grid item xs={12} sm={6}><TextField label="College Name" fullWidth value={profileForm.college_name || ''} onChange={updateProfileField('college_name')} /></Grid>
               <Grid item xs={12} sm={6}><TextField label="Source Course Label" fullWidth value={profileForm.source_course_label || ''} onChange={updateProfileField('source_course_label')} /></Grid>
               <Grid item xs={12} sm={6}><TextField label="Source Softwares" fullWidth value={profileForm.source_softwares || ''} onChange={updateProfileField('source_softwares')} /></Grid>
               <Grid item xs={12}>
@@ -345,6 +361,7 @@ export const StudentProfileDialog = ({ open, row, onClose, onUpdated, batches: b
               <InfoRow label="Branch" value={row?.branch_name || profile?.branch_name} />
               <InfoRow label="Softwares" value={(profile?.softwares || []).join(', ')} />
               <InfoRow label="Academic Branch" value={profile?.academic_branch} />
+              <InfoRow label="College Name" value={profile?.college_name} />
               <InfoRow label="Admission Date" value={formatDate(user?.date_joined || profile?.created_at)} />
               <InfoRow label="Account Status" value={user?.is_active === false ? 'Inactive' : 'Active'} />
               <InfoRow label="Admission Status" value={profile?.admission_status} />
@@ -362,13 +379,19 @@ export const StudentProfileDialog = ({ open, row, onClose, onUpdated, batches: b
                     {profile.ongoing_batch.course_title || '—'}{profile.ongoing_batch.start_date ? ` · ${formatDate(profile.ongoing_batch.start_date)}–${formatDate(profile.ongoing_batch.end_date)}` : ''}
                   </Typography>
                 )}
+                {canEdit && profile?.ongoing_batch && (
+                  <Button size="small" startIcon={<Edit />} sx={{ mt: 0.5, px: 0 }} onClick={() => setEnrolEdit(profile.ongoing_batch)}>Edit enrolment</Button>
+                )}
               </Grid>
               <Grid item xs={12} sm={6}>
                 <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700, textTransform: 'uppercase' }}>Pending Batches</Typography>
                 {(profile?.pending_batches || []).length === 0
                   ? <Typography variant="body2" color="text.secondary">No pending batches</Typography>
                   : (profile.pending_batches).map((b) => (
-                    <Typography key={b.enrolment_id || b.id} variant="body2">{b.name} ({b.code}){b.course_title ? ` · ${b.course_title}` : ''}{b.start_date ? ` · ${formatDate(b.start_date)}` : ''}</Typography>
+                    <Box key={b.enrolment_id || b.id} sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                      <Typography variant="body2">{b.name} ({b.code}){b.course_title ? ` · ${b.course_title}` : ''}{b.start_date ? ` · ${formatDate(b.start_date)}` : ''}</Typography>
+                      {canEdit && <Button size="small" startIcon={<Edit />} sx={{ px: 0 }} onClick={() => setEnrolEdit(b)}>Edit</Button>}
+                    </Box>
                   ))}
               </Grid>
               <Grid item xs={12}>
@@ -376,7 +399,10 @@ export const StudentProfileDialog = ({ open, row, onClose, onUpdated, batches: b
                 {(profile?.completed_batches || []).length === 0
                   ? <Typography variant="body2" color="text.secondary">No completed batches</Typography>
                   : (profile.completed_batches).map((b) => (
-                    <Typography key={b.enrolment_id || b.id} variant="body2">{b.name} ({b.code}){b.course_title ? ` · ${b.course_title}` : ''}{b.end_date ? ` · ended ${formatDate(b.end_date)}` : ''}</Typography>
+                    <Box key={b.enrolment_id || b.id} sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                      <Typography variant="body2">{b.name} ({b.code}){b.course_title ? ` · ${b.course_title}` : ''}{b.end_date ? ` · ended ${formatDate(b.end_date)}` : ''}</Typography>
+                      {canEdit && <Button size="small" startIcon={<Edit />} sx={{ px: 0 }} onClick={() => setEnrolEdit(b)}>Edit</Button>}
+                    </Box>
                   ))}
               </Grid>
             </Grid>
@@ -390,6 +416,15 @@ export const StudentProfileDialog = ({ open, row, onClose, onUpdated, batches: b
                 {!profile?.batch_name && <Typography variant="caption" color="text.secondary" sx={{ ml: 1 }}>This student has no batch assigned.</Typography>}
               </Box>
             )}
+
+            {/* Installment schedule (already-registered student); read-only for students/parents */}
+            <Divider sx={{ my: 2 }} />
+            <InstallmentScheduleSection
+              studentId={user?.id}
+              agreedFee={profile?.agreed_fee ?? fee.agreed_fee ?? 0}
+              canEdit={canEditSchedule}
+              onChanged={onUpdated}
+            />
 
             <Divider sx={{ my: 2 }} />
             <SectionTitle>Financial summary (live, read-only)</SectionTitle>
@@ -416,6 +451,17 @@ export const StudentProfileDialog = ({ open, row, onClose, onUpdated, batches: b
           <Button onClick={onClose}>Close</Button>
         )}
       </DialogActions>
+
+      {/* Edit enrolment dialog */}
+      <EnrolmentEditDialog
+        open={Boolean(enrolEdit)}
+        onClose={() => setEnrolEdit(null)}
+        enrolment={enrolEdit}
+        batches={batches}
+        studentBranchId={studentBranchId}
+        profileKey={profileKey}
+        onSaved={(updated) => { if (updated && updated.id) setEditedProfile(updated); onUpdated?.(); }}
+      />
 
       {/* Assign / change batch dialog */}
       <Dialog open={assignOpen} onClose={() => !assignSaving && setAssignOpen(false)} maxWidth="xs" fullWidth>

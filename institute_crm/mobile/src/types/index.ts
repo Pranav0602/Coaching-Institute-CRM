@@ -273,6 +273,8 @@ export interface StudentProfile {
   address: string | null;
   emergency_contact: string | null;
   secondary_phone?: string | null;
+  /** Optional student college text; blank when unknown. Not linked to `Branch`. */
+  college_name?: string | null;
   batch: string | null;
   batch_name: string | null;
   branch_name?: string | null;

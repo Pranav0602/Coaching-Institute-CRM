@@ -63,6 +63,14 @@ def _money(value) -> Decimal:
         return ZERO
 
 
+def _decimal_places(value: Decimal) -> int:
+    """Number of fractional digits as written (e.g. 100.000 -> 3)."""
+    exponent = value.as_tuple().exponent
+    if isinstance(exponent, int) and exponent < 0:
+        return -exponent
+    return 0
+
+
 def compute_legacy_snapshot(
     *,
     agreed_fee,
@@ -162,6 +170,13 @@ class FinanceService:
                 if not branch_id:
                     return qs.none()
                 qs = qs.filter(student__branch_id=branch_id)
+                # student-visibility boundary: only students the actor can access
+                from users_profiles.services.profile_service import ProfileService
+
+                visible_ids = list(
+                    ProfileService.filter_students(actor).values_list('user_id', flat=True)
+                )
+                qs = qs.filter(student_id__in=visible_ids)
 
         return qs.order_by('due_date', 'installment_number')
 
@@ -613,7 +628,21 @@ class FinanceService:
             # amount
             raw_amount = row.get('amount')
             try:
-                amount = Decimal(str(raw_amount)).quantize(CENT)
+                amount_d = Decimal(str(raw_amount))
+            except (InvalidOperation, ValueError, TypeError):
+                raise ValidationFailed(
+                    f'Installment {idx} amount is invalid.',
+                    field_errors={'installments': [f'Row {idx}: enter a valid amount.']},
+                )
+            # valid currency precision: at most two decimal places (no silent rounding)
+            if not amount_d.is_finite() or _decimal_places(amount_d) > 2:
+                raise ValidationFailed(
+                    f'Installment {idx} amount has more than two decimal places.',
+                    field_errors={'installments': [f'Row {idx}: amount must have at most 2 decimal places.']},
+                    code='invalid_precision',
+                )
+            try:
+                amount = amount_d.quantize(CENT)
             except (InvalidOperation, ValueError, TypeError):
                 raise ValidationFailed(
                     f'Installment {idx} amount is invalid.',
@@ -643,7 +672,10 @@ class FinanceService:
                 )
             previous_date = due
             scheduled += amount
-            normalized.append({'amount': amount, 'due_date': due.isoformat(), 'installment_number': idx})
+            norm = {'amount': amount, 'due_date': due.isoformat(), 'installment_number': idx}
+            if row.get('id'):
+                norm['id'] = str(row['id'])
+            normalized.append(norm)
 
         if scheduled.quantize(CENT) != total.quantize(CENT):
             raise ValidationFailed(
@@ -729,6 +761,264 @@ class FinanceService:
                     {'installment_number': r['installment_number'], 'due_date': r['due_date'], 'amount': str(r['amount'])}
                     for r in normalized
                 ],
+            },
+        )
+        return plan
+
+    # ---------------------------------------------- schedule edit permission
+    #: Roles that are never allowed to edit an installment schedule. Every other
+    #: internal-staff role can, subject to student visibility + branch scope.
+    SCHEDULE_EDITOR_EXCLUDED_ROLES = (Role.STUDENT, Role.PARENT)
+
+    @staticmethod
+    def assert_schedule_editor(actor: User | None, student_user: User) -> None:
+        """Authorize installment-schedule view/edit for one student.
+
+        Every internal-staff role that can access the student profile may edit the
+        schedule, subject to the SAME student-visibility and branch restrictions
+        already enforced for the profile. Students and parents are read-only.
+        Enforced on the API, not just hidden buttons. Payment / refund / receipt
+        write permissions are separate and NOT granted here.
+        """
+        from institute_crm.exceptions import NotFoundError, PermissionDeniedError
+
+        from institute_crm.scoping import is_global
+
+        if not (actor and getattr(actor, 'is_authenticated', False)):
+            raise PermissionDeniedError('Authentication is required.', code='not_authenticated')
+        role_code = actor.role_code
+        if not is_global(actor) and (
+            role_code in FinanceService.SCHEDULE_EDITOR_EXCLUDED_ROLES or role_code is None
+        ):
+            raise PermissionDeniedError(
+                'Only internal staff can edit installment schedules.',
+                code='role_not_permitted',
+            )
+        # branch isolation
+        FinanceService.assert_student_in_scope(actor, student_user)
+        # student visibility (same scoping as the student profile API)
+        from users_profiles.services.profile_service import ProfileService
+
+        if not ProfileService.filter_students(actor).filter(user_id=student_user.pk).exists():
+            raise NotFoundError('Student not found.')
+
+    # ------------------------------------------------- schedule update (atomic)
+    @staticmethod
+    @transaction.atomic
+    def update_fee_plan(
+        *,
+        actor: User | None,
+        student_user: User,
+        installments: list[dict],
+        num_installments: int | None = None,
+        notes: str | None = None,
+    ) -> StudentFeePlan:
+        """Atomically replace a student's installment schedule.
+
+        Supports students with no per-student plan yet, students whose plan was
+        created by another staff member (no ``created_by`` check), and students
+        with a legacy course-level (``fee_structure``-linked, ``fee_plan=NULL``)
+        schedule. Nothing is hard-deleted: unpaid rows removed by the edit are
+        soft-deleted; payments, refunds, receipts and audit records are never
+        touched. A paid / partially paid installment cannot be silently dropped
+        and its amount cannot be reduced below what has already been paid on it.
+
+        Validation (server-side, entire schedule): >=1 row; count matches
+        ``num_installments``; valid chronological due dates; non-negative amounts;
+        <=2dp currency precision; scheduled total reconciles EXACTLY to the
+        student's agreed/billed fee. Row locks (``select_for_update``) make the
+        change atomic. ``StudentFeePlan.total_amount``, installment statuses,
+        pending balance and next due date are recomputed afterwards. Audited with
+        actor + time.
+        """
+        from institute_crm import audit
+        from institute_crm.exceptions import ValidationFailed
+
+        FinanceService.assert_schedule_editor(actor, student_user)
+
+        # Lock the student + profile rows for a consistent read + recompute.
+        student_user = User.objects.select_for_update().get(pk=student_user.pk)
+        profile = None
+        try:
+            from users_profiles.models import StudentProfile
+
+            profile = (
+                StudentProfile.objects.select_for_update()
+                .filter(user_id=student_user.pk, is_deleted=False)
+                .first()
+            )
+        except Exception:
+            profile = None
+
+        agreed_fee = _money(profile.agreed_fee) if profile is not None else ZERO
+        if agreed_fee < ZERO:
+            raise ValidationFailed('Agreed fee must be non-negative.', field_errors={'agreed_fee': ['Enter zero or more.']})
+
+        # Lock every currently-live installment for this student (per-student AND
+        # legacy course-level rows) before recomputing.
+        existing = list(
+            Installment.objects.select_for_update()
+            .filter(student=student_user, is_deleted=False)
+            .order_by('due_date', 'installment_number', 'pk')
+        )
+
+        # Pre-change reconciliation -> per-row paid amounts (linked + FIFO).
+        pre = FinanceService.student_reconciliation(student_user)
+        paid_now: dict = dict(pre['allocated'])
+        linked_paid = {e.pk: FinanceService.installment_paid_amount(e) for e in existing}
+
+        normalized = FinanceService.validate_installment_schedule(
+            agreed_fee=agreed_fee, installments=installments, num_installments=num_installments,
+        )
+
+        # ---- match edited rows to existing installments (by id, else by order)
+        existing_by_id = {str(e.pk): e for e in existing}
+        matched_existing_ids: set = set()
+        match_for_row: dict = {}
+        for idx, row in enumerate(normalized):
+            target = None
+            rid = row.get('id')
+            if rid:
+                target = existing_by_id.get(str(rid))
+                if target is None:
+                    raise ValidationFailed(
+                        f'Installment {row["installment_number"]} references an unknown installment id.',
+                        field_errors={'installments': [f'Row {row["installment_number"]}: unknown installment id.']},
+                        code='unknown_installment',
+                    )
+                if str(target.pk) in matched_existing_ids:
+                    raise ValidationFailed(
+                        'Each existing installment may appear at most once.',
+                        field_errors={'installments': ['Duplicate installment id in schedule.']},
+                        code='duplicate_installment',
+                    )
+            else:
+                candidate = existing[idx] if idx < len(existing) else None
+                if candidate is not None and str(candidate.pk) not in matched_existing_ids:
+                    target = candidate
+            if target is not None:
+                matched_existing_ids.add(str(target.pk))
+                match_for_row[idx] = target
+
+        # ---- paid safeguards: never drop a paid row; never reduce below paid
+        for e in existing:
+            paid = paid_now.get(e.pk, ZERO) or ZERO
+            if paid <= ZERO and (linked_paid.get(e.pk, ZERO) or ZERO) <= ZERO:
+                continue
+            key = str(e.pk)
+            if key not in matched_existing_ids:
+                raise ValidationFailed(
+                    'A paid or partially paid installment cannot be dropped. '
+                    'Keep its row (and id) in the schedule.',
+                    field_errors={'installments': [f'Cannot remove paid installment #{e.installment_number}.']},
+                    code='paid_installment_conflict',
+                )
+            # find the edited row that maps to this installment
+            new_amount = None
+            for idx, target in match_for_row.items():
+                if target.pk == e.pk:
+                    new_amount = normalized[idx]['amount']
+                    break
+            floor = max(paid, linked_paid.get(e.pk, ZERO) or ZERO)
+            if new_amount is None or new_amount < floor:
+                raise ValidationFailed(
+                    f'Installment #{e.installment_number} has {floor.quantize(CENT)} already paid; '
+                    'its amount cannot be reduced below the paid amount.',
+                    field_errors={'installments': [f'Row keeps paid amount {floor.quantize(CENT)}.']},
+                    code='paid_installment_conflict',
+                )
+
+        # ---- find or create the per-student plan (never duplicate; no created_by check)
+        plan = (
+            StudentFeePlan.objects.select_for_update()
+            .filter(student=student_user, is_deleted=False)
+            .order_by('created_at', 'pk')
+            .first()
+        )
+        if plan is None:
+            plan = StudentFeePlan.objects.create(
+                student=student_user,
+                total_amount=agreed_fee,
+                num_installments=len(normalized),
+                created_by=actor,
+                source=StudentFeePlan.SOURCE_MANUAL,
+                notes=notes,
+            )
+        plan = StudentFeePlan.objects.select_for_update().get(pk=plan.pk)
+
+        before_snapshot = [
+            {'id': str(e.pk), 'installment_number': e.installment_number,
+             'due_date': e.due_date.isoformat(), 'amount': str(_money(e.amount)),
+             'fee_plan': str(e.fee_plan_id) if e.fee_plan_id else None,
+             'fee_structure': str(e.fee_structure_id) if e.fee_structure_id else None}
+            for e in existing
+        ]
+
+        plan.total_amount = agreed_fee
+        plan.num_installments = len(normalized)
+        if notes is not None:
+            plan.notes = notes
+        plan.save()
+
+        kept_ids: set = set()
+        for idx, row in enumerate(normalized, start=1):
+            target = match_for_row.get(idx - 1)
+            if target is not None:
+                target.amount = row['amount']
+                target.due_date = row['due_date']
+                target.installment_number = idx
+                if target.fee_plan_id != plan.pk:
+                    target.fee_plan = plan  # adopt legacy course-level row; keep fee_structure
+                target.save()
+                kept_ids.add(target.pk)
+            else:
+                created = Installment.objects.create(
+                    student=student_user,
+                    fee_plan=plan,
+                    fee_structure=None,
+                    installment_number=idx,
+                    due_date=row['due_date'],
+                    amount=row['amount'],
+                    status=Installment.STATUS_PENDING,
+                )
+                kept_ids.add(created.pk)
+
+        # Soft-delete removed rows (only unpaid ones reach here); never hard-delete.
+        for e in existing:
+            if e.pk in kept_ids:
+                continue
+            e.soft_delete()
+
+        # Collapse any duplicate active plans onto the single per-student plan.
+        for other in (
+            StudentFeePlan.objects.select_for_update()
+            .filter(student=student_user, is_deleted=False)
+            .exclude(pk=plan.pk)
+        ):
+            other.soft_delete()
+
+        FinanceService.reconcile_student(student_user)
+
+        after_snapshot = [
+            {'id': str(i.pk), 'installment_number': i.installment_number,
+             'due_date': i.due_date.isoformat(), 'amount': str(_money(i.amount)),
+             'status': i.status, 'fee_plan': str(i.fee_plan_id) if i.fee_plan_id else None}
+            for i in FinanceService._live_installments(student_user)
+        ]
+        summary = FinanceService.student_fee_summary(student_user)
+        audit.record_audit(
+            actor=actor,
+            action=audit.FEE_PLAN,
+            instance=plan,
+            model_name='StudentFeePlan',
+            changes={
+                'student': str(student_user.pk),
+                'total_amount': str(_money(agreed_fee)),
+                'num_installments': len(normalized),
+                'before': before_snapshot,
+                'after': after_snapshot,
+                'pending_balance': summary['pending_balance'],
+                'next_due_date': summary['next_due_date'],
             },
         )
         return plan

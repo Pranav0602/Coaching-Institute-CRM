@@ -20,6 +20,7 @@ from finance.serializers import (
     FeeStructureSerializer, FeeDiscountSerializer, InstallmentSerializer,
     PaymentSerializer, ReceiptSerializer, RefundSerializer, RecordPaymentSerializer,
     EditPaymentAmountSerializer, CreateFeePlanSerializer, StudentFeePlanSerializer,
+    UpdateFeePlanSerializer,
 )
 from finance.services.finance_service import FinanceService
 from accounts.models import User
@@ -183,6 +184,38 @@ class StudentFeePlanViewSet(viewsets.ReadOnlyModelViewSet):
             replace_existing=data.get('replace_existing', False),
         )
         return Response(StudentFeePlanSerializer(plan).data, status=status.HTTP_201_CREATED)
+
+    @action(detail=False, methods=['post', 'patch'], url_path='update-plan')
+    def update_plan(self, request):
+        """Atomically replace a registered student's installment schedule.
+
+        Available to every internal-staff role that can access the student
+        (subject to student visibility + branch scope); students/parents are
+        read-only. NOT tied to who created the plan. Works for students with no
+        per-student plan yet and legacy course-level schedules. Payment,
+        refund, receipt and audit records are preserved; paid/partially-paid
+        rows cannot be dropped or reduced below paid. Payment/refund/receipt
+        WRITE permissions are separate and not granted here.
+        """
+        # shape validation first
+        serializer = UpdateFeePlanSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        student_user = _student_for_actor(request.user, data['student_id'])
+        FinanceService.assert_schedule_editor(request.user, student_user)
+
+        plan = FinanceService.update_fee_plan(
+            actor=request.user,
+            student_user=student_user,
+            installments=[
+                {**row, 'id': str(row['id']) if row.get('id') else None}
+                for row in data['installments']
+            ],
+            num_installments=data.get('num_installments'),
+            notes=data.get('notes'),
+        )
+        return Response(StudentFeePlanSerializer(plan).data, status=status.HTTP_200_OK)
 
 
 class PaymentViewSet(viewsets.ModelViewSet):

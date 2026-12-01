@@ -453,6 +453,7 @@ class UserService:
             guardian_relationship=payload.get("guardian_relationship") or None,
             course=course,
             batch=batch,
+            college_name=(payload.get("college_name") or "").strip()[:200],
             agreed_fee=payload.get("agreed_fee") or 0,
             fee_notes=payload.get("fee_notes") or None,
         )

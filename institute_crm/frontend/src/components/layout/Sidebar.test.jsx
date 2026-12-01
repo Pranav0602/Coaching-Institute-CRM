@@ -43,6 +43,18 @@ describe('Sidebar navigation', () => {
     expect(linkFor('Students Directory')).toBe('/students');
   });
 
+  it('Receptionist sees Create Batch nav item at /create-batch', () => {
+    useAuthMock.mockReturnValue({ activeRole: ROLES.RECEPTIONIST });
+    renderSidebar();
+    expect(linkFor('Create Batch')).toBe('/create-batch');
+  });
+
+  it('Admission Counselor does NOT see Create Batch (not a batch creator)', () => {
+    useAuthMock.mockReturnValue({ activeRole: ROLES.ADMISSION_COUNSELOR });
+    renderSidebar();
+    expect(screen.queryByRole('link', { name: 'Create Batch' })).toBeNull();
+  });
+
   it('Branch Admin retains Teachers & Staff at /teachers', () => {
     useAuthMock.mockReturnValue({ activeRole: ROLES.BRANCH_ADMIN });
     renderSidebar();

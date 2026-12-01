@@ -70,9 +70,6 @@ export const Sidebar = ({ open, onClose }) => {
           { text: 'Branch Revenue', icon: <AttachMoney />, path: '/finance' },
         ];
       case ROLES.ADMISSION_COUNSELOR: // legacy alias - same desk as RECEPTIONIST
-      case ROLES.RECEPTIONIST:
-        // Reception runs the former admission-counselor desk plus direct student
-        // onboarding and the student directory. Pipeline stages are rendered below.
         return [
           { text: 'Reception Desk', icon: <Dashboard />, path: '/' },
           { text: 'Students Directory', icon: <People />, path: '/students' },
@@ -80,6 +77,19 @@ export const Sidebar = ({ open, onClose }) => {
           { text: 'Lead Conversion', icon: <School />, path: '/convert' },
           { text: 'Course Syllabi', icon: <MenuBook />, path: '/course-syllabi' },
           { text: 'Knowledge Base', icon: <LibraryBooks />, path: '/knowledge-base' },
+        ];
+      case ROLES.RECEPTIONIST:
+        // Reception runs the former admission-counselor desk plus direct student
+        // onboarding and the student directory. Pipeline stages are rendered below.
+        // Receptionists may CREATE batches (not edit/assign-teachers/delete).
+        return [
+          { text: 'Reception Desk', icon: <Dashboard />, path: '/' },
+          { text: 'Students Directory', icon: <People />, path: '/students' },
+          { text: 'Scheduled Follow-ups', icon: <EventNote />, path: '/followups' },
+          { text: 'Lead Conversion', icon: <School />, path: '/convert' },
+          { text: 'Course Syllabi', icon: <MenuBook />, path: '/course-syllabi' },
+          { text: 'Knowledge Base', icon: <LibraryBooks />, path: '/knowledge-base' },
+          { text: 'Create Batch', icon: <School />, path: '/create-batch' },
         ];
       case ROLES.TEACHER:
         return [
