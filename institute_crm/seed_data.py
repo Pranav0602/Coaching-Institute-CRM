@@ -31,13 +31,14 @@ def seed():
         (Role.PARENT, 'Parent', 'Monitors child attendance, test results, fee dues and remarks'),
         (Role.ACCOUNTANT, 'Accountant', 'Manages fee collection, discounts, installments and financial reports'),
         (Role.RECEPTIONIST, 'Receptionist', 'Front desk: lead pipeline, follow-ups, direct student onboarding and profiles'),
+        (Role.HR, 'Human Resources', 'Placements & HR: manage job offers, review applicants, update hiring stages, mark students placed, send placement alerts (branch-scoped)'),
     ]
 
     roles = {}
     for code, name, desc in roles_data:
         r, _ = Role.objects.get_or_create(code=code, defaults={'name': name, 'description': desc})
         roles[code] = r
-    print(" [OK] 8 Roles seeded.")
+    print(f" [OK] {len(roles_data)} Roles seeded.")
 
     # 2. Branches
     branches_data = [
@@ -111,6 +112,14 @@ def seed():
     receptionist.set_password('Admin@123')
     receptionist.save()
 
+    # Human Resources (placements & HR) - branch-scoped placements management
+    hr_user, _ = User.objects.get_or_create(
+        username='hr',
+        defaults={'email': 'hr@coachinginstitute.com', 'first_name': 'Neha', 'last_name': 'Kapoor', 'role': roles[Role.HR], 'branch': b_pune}
+    )
+    hr_user.set_password('Admin@123')
+    hr_user.save()
+
     # Student
     student_user, _ = User.objects.get_or_create(
         username='student',
@@ -128,7 +137,7 @@ def seed():
     parent_user.save()
     parent_prof, _ = ParentProfile.objects.get_or_create(user=parent_user, defaults={'occupation': 'Software Engineer', 'relationship_type': 'FATHER'})
 
-    print(" [OK] All 8 User Roles initialized with login credentials (Password: Admin@123).")
+    print(" [OK] All 9 User Roles initialized with login credentials (Password: Admin@123).")
 
     # 4. Course & Batch (Computer Science Courses)
     course, _ = Course.objects.get_or_create(

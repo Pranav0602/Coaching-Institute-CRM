@@ -45,6 +45,9 @@ const errMsg = (err, fallback) => {
 
 const GENDERS = ['MALE', 'FEMALE', 'OTHER'];
 const EDIT_ROLES = [ROLES.RECEPTIONIST, ROLES.ADMISSION_COUNSELOR, ROLES.BRANCH_ADMIN, ROLES.SUPER_ADMIN];
+// Roles that may edit placement readiness/status + placed details.
+const PLACEMENT_EDIT_ROLES = [ROLES.HR, ROLES.BRANCH_ADMIN, ROLES.SUPER_ADMIN];
+const PLACEMENT_STATUSES = ['SEEKING', 'INTERVIEWING', 'PLACED', 'NOT_INTERESTED', 'OPTED_OUT'];
 
 // Fields edited in "Edit Student Profile". System-managed fields (id, reg_no,
 // created_at, audit, admission_status, is_deleted...) are intentionally omitted.
@@ -58,6 +61,8 @@ const emptyProfileForm = {
 export const StudentProfileDialog = ({ open, row, onClose, onUpdated, batches: batchesProp }) => {
   const { user: currentUser } = useAuth();
   const canEdit = EDIT_ROLES.includes(currentUser?.role_code);
+  const canEditPlacement = PLACEMENT_EDIT_ROLES.includes(currentUser?.role_code)
+    || currentUser?.id === row?.user?.id;
   // Installment-schedule editing: every internal-staff role with student access;
   // students/parents read-only. API re-enforces. (Separate from profile editing.)
   const scheduleRole = currentUser?.role_code;
@@ -83,6 +88,12 @@ export const StudentProfileDialog = ({ open, row, onClose, onUpdated, batches: b
   // Enrolment editing (profile-editing staff); updated profile returned by server
   const [editedProfile, setEditedProfile] = useState(null);
   const [enrolEdit, setEnrolEdit] = useState(null);
+
+  // Placement section
+  const [placementEditing, setPlacementEditing] = useState(false);
+  const [placementSaving, setPlacementSaving] = useState(false);
+  const [placementForm, setPlacementForm] = useState(null);
+  const [placementNotice, setPlacementNotice] = useState(null);
 
   const user = row?.user || {};
   const profile = { ...(row?.profile || {}), ...(editedProfile || {}) };
@@ -250,6 +261,54 @@ export const StudentProfileDialog = ({ open, row, onClose, onUpdated, batches: b
     win.document.close();
   };
 
+  const placement = profile?.placement_summary || {};
+  const placementStatusLabel = (s) => (s || 'SEEKING').replace(/_/g, ' ');
+
+  const startPlacementEdit = () => {
+    setPlacementForm({
+      placement_status: placement.placement_status || 'SEEKING',
+      is_placement_eligible: placement.is_placement_eligible !== false,
+      resume_url: placement.resume_url || '',
+      portfolio_url: placement.portfolio_url || '',
+      linkedin_url: placement.linkedin_url || '',
+      skills_summary: placement.skills_summary || '',
+      preferred_roles: Array.isArray(placement.preferred_roles) ? placement.preferred_roles.join(', ') : '',
+      preferred_locations: Array.isArray(placement.preferred_locations) ? placement.preferred_locations.join(', ') : '',
+      placed_company: placement.placed_company || '',
+      placed_role: placement.placed_role || '',
+      placed_package: placement.placed_package ?? '',
+    });
+    setPlacementNotice(null);
+    setPlacementEditing(true);
+  };
+
+  const handleSavePlacement = async () => {
+    if (!profileKey) return;
+    setPlacementSaving(true);
+    setPlacementNotice(null);
+    try {
+      const payload = {
+        ...placementForm,
+        preferred_roles: (placementForm.preferred_roles || '').split(',').map((s) => s.trim()).filter(Boolean),
+        preferred_locations: (placementForm.preferred_locations || '').split(',').map((s) => s.trim()).filter(Boolean),
+        placed_package: placementForm.placed_package === '' || placementForm.placed_package == null ? null : Number(placementForm.placed_package),
+      };
+      const regNo = profile?.reg_no || profileKey;
+      if (canEditPlacement && currentUser?.role_code !== ROLES.STUDENT) {
+        await api.patch(`/placements/students/${encodeURIComponent(regNo)}/placement-status/`, payload);
+      } else {
+        await api.patch('/placements/my-profile/', payload);
+      }
+      setPlacementEditing(false);
+      setPlacementNotice('Placement details saved.');
+      onUpdated?.();
+    } catch (err) {
+      setPlacementNotice(errMsg(err, 'Could not save placement details.'));
+    } finally {
+      setPlacementSaving(false);
+    }
+  };
+
   const fee = profile?.fee_summary || {};
   const guardianName = profile?.guardian_name || profile?.guardian?.name;
   const guardianPhone = profile?.guardian_phone || profile?.guardian?.phone || profile?.emergency_contact;
@@ -415,6 +474,92 @@ export const StudentProfileDialog = ({ open, row, onClose, onUpdated, batches: b
                 </Button>
                 {!profile?.batch_name && <Typography variant="caption" color="text.secondary" sx={{ ml: 1 }}>This student has no batch assigned.</Typography>}
               </Box>
+            )}
+
+            {/* Placement section */}
+            <Divider sx={{ my: 2 }} />
+            <SectionTitle>Placement</SectionTitle>
+            {placementNotice && <Alert severity="info" sx={{ mb: 1 }}>{placementNotice}</Alert>}
+            {!placementEditing ? (
+              <>
+                <Grid container spacing={1.5}>
+                  <Grid item xs={12} sm={6}>
+                    <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700, textTransform: 'uppercase' }}>Placement status</Typography>
+                    <Box sx={{ mt: 0.5 }}><Chip size="small" label={placementStatusLabel(placement.placement_status)} color={placement.placement_status === 'PLACED' ? 'success' : 'default'} /></Box>
+                  </Grid>
+                  <Grid item xs={12} sm={6}>
+                    <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700, textTransform: 'uppercase' }}>Placement eligible</Typography>
+                    <Typography variant="body2">{placement.is_placement_eligible === false ? 'No' : 'Yes'}</Typography>
+                  </Grid>
+                  <InfoRow label="Resume" value={placement.resume_url ? <a href={placement.resume_url} target="_blank" rel="noreferrer">Resume</a> : '—'} />
+                  <InfoRow label="Portfolio" value={placement.portfolio_url ? <a href={placement.portfolio_url} target="_blank" rel="noreferrer">Portfolio</a> : '—'} />
+                  <InfoRow label="LinkedIn" value={placement.linkedin_url ? <a href={placement.linkedin_url} target="_blank" rel="noreferrer">LinkedIn</a> : '—'} />
+                  <InfoRow label="Skills" value={placement.skills_summary || (placement.preferred_roles || []).join(', ') || '—'} />
+                  <InfoRow label="Preferred roles" value={(placement.preferred_roles || []).join(', ') || '—'} />
+                  <InfoRow label="Preferred locations" value={(placement.preferred_locations || []).join(', ') || '—'} />
+                  {placement.placement_status === 'PLACED' && (
+                    <>
+                      <InfoRow label="Placed company" value={placement.placed_company || '—'} />
+                      <InfoRow label="Placed role" value={placement.placed_role || '—'} />
+                      <InfoRow label="Placed package" value={placement.placed_package ? money(placement.placed_package) : '—'} />
+                    </>
+                  )}
+                </Grid>
+                <Grid container spacing={1.5} sx={{ mt: 1 }}>
+                  <Grid item xs={4} sm={4}>
+                    <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700, textTransform: 'uppercase', display: 'block' }}>Eligible offers</Typography>
+                    <Typography variant="h6">{placement.eligible_offers_count ?? 0}</Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      {(placement.eligible_offers || []).slice(0, 3).map((o) => `${o.company_name} – ${o.job_title}`).join('; ')}
+                    </Typography>
+                  </Grid>
+                  <Grid item xs={4} sm={4}>
+                    <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700, textTransform: 'uppercase', display: 'block' }}>Interested offers</Typography>
+                    <Typography variant="h6">{placement.interested_offers_count ?? 0}</Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      {(placement.interested_offers || []).slice(0, 3).map((o) => `${o.company_name} – ${o.job_title}`).join('; ')}
+                    </Typography>
+                  </Grid>
+                  <Grid item xs={4} sm={4}>
+                    <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700, textTransform: 'uppercase', display: 'block' }}>Applied offers</Typography>
+                    <Typography variant="h6">{placement.applied_offers_count ?? 0}</Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      {(placement.applied_offers || []).slice(0, 3).map((a) => `${a.job_offer?.company_name || ''} (${a.status})`).join('; ')}
+                    </Typography>
+                  </Grid>
+                </Grid>
+                {canEditPlacement && (
+                  <Button size="small" startIcon={<Edit />} sx={{ mt: 1 }} onClick={startPlacementEdit}>Edit placement</Button>
+                )}
+              </>
+            ) : (
+              <Grid container spacing={2}>
+                <Grid item xs={12} sm={6}>
+                  <TextField select fullWidth label="Placement status" value={placementForm.placement_status} onChange={(e) => setPlacementForm({ ...placementForm, placement_status: e.target.value })}>
+                    {PLACEMENT_STATUSES.map((s) => <MenuItem key={s} value={s}>{s.replace(/_/g, ' ')}</MenuItem>)}
+                  </TextField>
+                </Grid>
+                <Grid item xs={12} sm={6}>
+                  <TextField select fullWidth label="Placement eligible" value={placementForm.is_placement_eligible ? 'yes' : 'no'} onChange={(e) => setPlacementForm({ ...placementForm, is_placement_eligible: e.target.value === 'yes' })}>
+                    <MenuItem value="yes">Yes</MenuItem><MenuItem value="no">No</MenuItem>
+                  </TextField>
+                </Grid>
+                <Grid item xs={12} sm={6}><TextField fullWidth label="Resume URL" value={placementForm.resume_url} onChange={(e) => setPlacementForm({ ...placementForm, resume_url: e.target.value })} /></Grid>
+                <Grid item xs={12} sm={6}><TextField fullWidth label="Portfolio URL" value={placementForm.portfolio_url} onChange={(e) => setPlacementForm({ ...placementForm, portfolio_url: e.target.value })} /></Grid>
+                <Grid item xs={12} sm={6}><TextField fullWidth label="LinkedIn URL" value={placementForm.linkedin_url} onChange={(e) => setPlacementForm({ ...placementForm, linkedin_url: e.target.value })} /></Grid>
+                <Grid item xs={12}><TextField fullWidth multiline minRows={2} label="Skills summary" value={placementForm.skills_summary} onChange={(e) => setPlacementForm({ ...placementForm, skills_summary: e.target.value })} /></Grid>
+                <Grid item xs={12} sm={6}><TextField fullWidth label="Preferred roles (comma separated)" value={placementForm.preferred_roles} onChange={(e) => setPlacementForm({ ...placementForm, preferred_roles: e.target.value })} /></Grid>
+                <Grid item xs={12} sm={6}><TextField fullWidth label="Preferred locations (comma separated)" value={placementForm.preferred_locations} onChange={(e) => setPlacementForm({ ...placementForm, preferred_locations: e.target.value })} /></Grid>
+                <Grid item xs={12} sm={6}><TextField fullWidth label="Placed company" value={placementForm.placed_company} onChange={(e) => setPlacementForm({ ...placementForm, placed_company: e.target.value })} /></Grid>
+                <Grid item xs={12} sm={6}><TextField fullWidth label="Placed role" value={placementForm.placed_role} onChange={(e) => setPlacementForm({ ...placementForm, placed_role: e.target.value })} /></Grid>
+                <Grid item xs={12} sm={6}><TextField fullWidth type="number" label="Placed package" value={placementForm.placed_package} onChange={(e) => setPlacementForm({ ...placementForm, placed_package: e.target.value })} /></Grid>
+                <Grid item xs={12}>
+                  <Stack direction="row" spacing={1}>
+                    <Button size="small" onClick={() => setPlacementEditing(false)} disabled={placementSaving}>Cancel</Button>
+                    <Button size="small" variant="contained" startIcon={<Save />} onClick={handleSavePlacement} disabled={placementSaving}>{placementSaving ? 'Saving…' : 'Save placement'}</Button>
+                  </Stack>
+                </Grid>
+              </Grid>
             )}
 
             {/* Installment schedule (already-registered student); read-only for students/parents */}

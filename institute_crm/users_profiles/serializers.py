@@ -101,6 +101,10 @@ class StudentProfileSerializer(serializers.ModelSerializer):
     pending_batches = serializers.SerializerMethodField()
     ongoing_batch = serializers.SerializerMethodField()
 
+    # ---- placement (placements app) --------------------------------------
+    # Structured placement profile + eligible/interested/applied job offers.
+    placement_summary = serializers.SerializerMethodField()
+
     # ---- student-specific fee terms (INR) ---------------------------------
     # Computed, read-only summary; underlying records stay in `finance`.
     # `total_paid` = Fees Paid; `pending_balance` = Pending Balance;
@@ -132,6 +136,7 @@ class StudentProfileSerializer(serializers.ModelSerializer):
             'next_due_date', 'next_due', 'fee_status', 'fee_summary', 'created_at',
             'admission_status', 'cancellation_reason', 'cancelled_at',
             'deletion_reason', 'is_enrolled', 'deletion_eligible',
+            'placement_summary',
         ]
         read_only_fields = [
             'id', 'reg_no', 'enrollment_number', 'user', 'user_detail', 'qr_payload',
@@ -142,6 +147,7 @@ class StudentProfileSerializer(serializers.ModelSerializer):
             'next_due_date', 'next_due', 'fee_status', 'fee_summary', 'created_at',
             'admission_status', 'cancellation_reason', 'cancelled_at',
             'deletion_reason', 'is_enrolled', 'deletion_eligible',
+            'placement_summary',
         ]
 
     # -- compatibility: accept `enrollment_number` as input alias for `reg_no`
@@ -215,6 +221,18 @@ class StudentProfileSerializer(serializers.ModelSerializer):
 
     def get_is_enrolled(self, obj) -> bool:
         return obj.is_enrolled
+
+    def get_placement_summary(self, obj) -> dict[str, Any]:
+        """Structured placement profile + eligible/interested/applied offers."""
+        try:
+            from placements.services import PlacementService
+
+            return PlacementService.placement_summary_for_student(
+                obj,
+                offers=self.context.get("placement_offers"),
+            )
+        except Exception:  # noqa: BLE001 - placement data must never break profile rendering
+            return {}
 
     def get_deletion_eligible(self, obj) -> bool:
         from users_profiles.services.profile_service import ProfileService

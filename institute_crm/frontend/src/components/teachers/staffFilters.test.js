@@ -13,7 +13,7 @@ const staff = [
 
 describe('STAFF_ROLES', () => {
   it('is exactly the established staff scope', () => {
-    expect(STAFF_ROLES).toEqual(['TEACHER', 'ADMISSION_COUNSELOR', 'ACCOUNTANT', 'RECEPTIONIST']);
+    expect(STAFF_ROLES).toEqual(['TEACHER', 'ADMISSION_COUNSELOR', 'ACCOUNTANT', 'RECEPTIONIST', 'HR']);
   });
 });
 

@@ -13,6 +13,7 @@ export const ROLES = {
   PARENT: 'PARENT',
   ACCOUNTANT: 'ACCOUNTANT',
   RECEPTIONIST: 'RECEPTIONIST',
+  HR: 'HR',
 } as const;
 
 export type Role = (typeof ROLES)[keyof typeof ROLES];
@@ -28,6 +29,7 @@ export const ROLE_LABELS: Record<Role, string> = {
   [ROLES.PARENT]: 'Parent',
   [ROLES.ACCOUNTANT]: 'Accountant',
   [ROLES.RECEPTIONIST]: 'Receptionist',
+  [ROLES.HR]: 'Human Resources',
 };
 
 /**
@@ -35,7 +37,7 @@ export const ROLE_LABELS: Record<Role, string> = {
  * Admin and Branch Admin see the same screens, as do none of the rest, so
  * splitting them would only duplicate navigation code.
  */
-export type Persona = 'admin' | 'counsellor' | 'teacher' | 'student' | 'parent' | 'accountant' | 'reception';
+export type Persona = 'admin' | 'counsellor' | 'teacher' | 'student' | 'parent' | 'accountant' | 'reception' | 'hr';
 
 export const ROLE_PERSONA: Record<Role, Persona> = {
   [ROLES.SUPER_ADMIN]: 'admin',
@@ -46,6 +48,7 @@ export const ROLE_PERSONA: Record<Role, Persona> = {
   [ROLES.PARENT]: 'parent',
   [ROLES.ACCOUNTANT]: 'accountant',
   [ROLES.RECEPTIONIST]: 'reception',
+  [ROLES.HR]: 'hr',
 };
 
 export const isKnownRole = (value: unknown): value is Role =>

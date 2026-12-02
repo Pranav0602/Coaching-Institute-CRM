@@ -41,8 +41,11 @@ import { StudentDashboard } from './pages/dashboards/StudentDashboard';
 import { ParentDashboard } from './pages/dashboards/ParentDashboard';
 import { AccountantDashboard } from './pages/dashboards/AccountantDashboard';
 import { ReceptionistDashboard } from './pages/dashboards/ReceptionistDashboard';
+import { HRDashboard } from './pages/dashboards/HRDashboard';
+import { PlacementsPage } from './pages/placements/PlacementsPage';
+import { PlacementAlertsPage } from './pages/placements/PlacementAlertsPage';
 
-const DashboardRouter = () => {
+export const DashboardRouter = () => {
   const { activeRole } = useAuth();
 
   switch (activeRole) {
@@ -62,6 +65,8 @@ const DashboardRouter = () => {
       return <AccountantDashboard />;
     case ROLES.RECEPTIONIST:
       return <ReceptionistDashboard />;
+    case ROLES.HR:
+      return <HRDashboard />;
     default:
       return <SuperAdminDashboard />;
   }
@@ -104,7 +109,7 @@ const AppContent = () => {
             <Route
               path="/students"
               element={
-                <RequireRole allowed={[ROLES.SUPER_ADMIN, ROLES.BRANCH_ADMIN, ROLES.RECEPTIONIST, ROLES.ADMISSION_COUNSELOR]}>
+                <RequireRole allowed={[ROLES.SUPER_ADMIN, ROLES.BRANCH_ADMIN, ROLES.RECEPTIONIST, ROLES.ADMISSION_COUNSELOR, ROLES.HR]}>
                   <StudentsPage />
                 </RequireRole>
               }
@@ -124,6 +129,30 @@ const AppContent = () => {
               element={
                 <RequireRole allowed={[ROLES.SUPER_ADMIN, ROLES.BRANCH_ADMIN, ROLES.RECEPTIONIST]}>
                   <CreateBatchPage />
+                </RequireRole>
+              }
+            />
+            <Route
+              path="/placements"
+              element={
+                <RequireRole allowed={[ROLES.SUPER_ADMIN, ROLES.BRANCH_ADMIN, ROLES.HR, ROLES.STUDENT]}>
+                  <PlacementsPage />
+                </RequireRole>
+              }
+            />
+            <Route
+              path="/placement-alerts"
+              element={
+                <RequireRole allowed={[ROLES.SUPER_ADMIN, ROLES.BRANCH_ADMIN, ROLES.HR]}>
+                  <PlacementAlertsPage />
+                </RequireRole>
+              }
+            />
+            <Route
+              path="/placement-students"
+              element={
+                <RequireRole allowed={[ROLES.SUPER_ADMIN, ROLES.BRANCH_ADMIN, ROLES.HR]}>
+                  <StudentsPage />
                 </RequireRole>
               }
             />
@@ -215,3 +244,4 @@ export default function App() {
     </BrowserRouter>
   );
 }
+

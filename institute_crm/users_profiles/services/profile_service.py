@@ -34,6 +34,8 @@ class ProfileService:
         ).prefetch_related(
             'user__enrolments', 'user__enrolments__course',
             'user__enrolments__batch__course', 'user__enrolments__batch__branch',
+            'placement_profile',
+            'placement_applications', 'placement_applications__job_offer',
         )
 
         # track whether a row-duplicating join is active so `.distinct()` is
@@ -86,7 +88,7 @@ class ProfileService:
         role_code = actor.role.code if actor.role else None
         branch_roles = [
             Role.BRANCH_ADMIN, Role.RECEPTIONIST, Role.ADMISSION_COUNSELOR,
-            Role.ACCOUNTANT,
+            Role.ACCOUNTANT, Role.HR,
         ]
         if role_code in branch_roles:
             qs = qs.filter(user__branch_id=actor.branch_id) if actor.branch_id else qs.none()

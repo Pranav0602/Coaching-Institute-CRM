@@ -1,13 +1,23 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
-  Box, Typography, Grid, Card, CardContent, Button, Chip, LinearProgress, 
-  Table, TableBody, TableCell, TableHead, TableRow, Dialog, DialogTitle, 
+  Box, Typography, Grid, Card, CardContent, Button, Chip, LinearProgress,
+  Table, TableBody, TableCell, TableHead, TableRow, Dialog, DialogTitle,
   DialogContent, DialogActions, TextField, Stack
 } from '@mui/material';
-import { School, EventNote, Assignment, ReceiptLong, CheckCircle } from '@mui/icons-material';
+import { School, EventNote, Assignment, ReceiptLong, CheckCircle, WorkOutline } from '@mui/icons-material';
+import { useNavigate } from 'react-router-dom';
+import placementsApi from '../../services/placements';
 
 export const StudentDashboard = () => {
   const [openSubmit, setOpenSubmit] = useState(false);
+  const [placement, setPlacement] = useState(null);
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    let cancelled = false;
+    placementsApi.mySummary().then((s) => { if (!cancelled) setPlacement(s); }).catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
 
   return (
     <Box>
@@ -60,6 +70,23 @@ export const StudentDashboard = () => {
           </Card>
         </Grid>
       </Grid>
+
+      {/* Placement summary card */}
+      <Card sx={{ mb: 4, p: 2.5, borderLeft: '4px solid', borderLeftColor: 'primary.main' }}>
+        <Stack direction="row" spacing={2} alignItems="center" justifyContent="space-between" flexWrap="wrap" useFlexGap>
+          <Stack direction="row" spacing={1.5} alignItems="center">
+            <WorkOutline color="primary" />
+            <Box>
+              <Typography variant="h6" sx={{ fontWeight: 800 }}>Placements</Typography>
+              <Typography variant="body2" color="text.secondary">
+                {(placement?.placement_status || 'SEEKING').replace(/_/g, ' ')} ·{' '}
+                {placement?.eligible_offers_count ?? 0} eligible · {placement?.interested_offers_count ?? 0} interested · {placement?.applied_offers_count ?? 0} applied
+              </Typography>
+            </Box>
+          </Stack>
+          <Button variant="contained" startIcon={<WorkOutline />} onClick={() => navigate('/placements')}>View Placements</Button>
+        </Stack>
+      </Card>
 
       {/* Main Grid */}
       <Grid container spacing={3}>

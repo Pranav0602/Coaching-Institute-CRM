@@ -107,12 +107,20 @@ class UserService:
             if not actor.branch_id:
                 return base.none()
             return base.filter(branch_id=actor.branch_id, role__code=Role.STUDENT)
+        if actor.role_code == Role.HR:
+            # Human Resources has branch-scoped read access to the student roster
+            # (courses and batches are catalogue/branch data readable through the
+            # academics APIs); it never sees other branches' users. Fails closed
+            # without a branch. Read-only: user administration stays admin-only.
+            if not actor.branch_id:
+                return base.none()
+            return base.filter(branch_id=actor.branch_id, role__code=Role.STUDENT)
         return base.filter(pk=actor.pk)
 
     #: Staff roles surfaced by staff directories (no STUDENT/PARENT accounts).
     STAFF_ROLES = (
         Role.TEACHER, Role.ADMISSION_COUNSELOR, Role.ACCOUNTANT, Role.RECEPTIONIST,
-        Role.BRANCH_ADMIN, Role.SUPER_ADMIN,
+        Role.BRANCH_ADMIN, Role.SUPER_ADMIN, Role.HR,
     )
 
     @staticmethod

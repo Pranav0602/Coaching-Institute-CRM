@@ -25,7 +25,10 @@ from institute_crm.scoping import is_global
 
 logger = logging.getLogger('institute_crm.communications')
 
-ALLOWED_BATCH_SENDERS = (Role.SUPER_ADMIN, Role.BRANCH_ADMIN, Role.TEACHER)
+#: Roles permitted to send batch notifications. Human Resources may send
+#: placement alerts to batches in their own branch (branch scope re-checked
+#: per batch below).
+ALLOWED_BATCH_SENDERS = (Role.SUPER_ADMIN, Role.BRANCH_ADMIN, Role.TEACHER, Role.HR)
 
 
 def _enqueue_delivery(delivery_id: str) -> None:
@@ -273,7 +276,7 @@ class CommunicationService:
         role_code = getattr(actor, 'role_code', None)
         if not is_global(actor) and role_code not in ALLOWED_BATCH_SENDERS:
             raise PermissionDeniedError(
-                'Only Super Admins, Branch Admins and Teachers can send batch notifications.',
+                'Only Super Admins, Branch Admins, Teachers and Human Resources can send batch notifications.',
                 code='role_not_permitted',
             )
 
@@ -302,7 +305,8 @@ class CommunicationService:
         # --- Scoping check ---
         if is_global(actor) or role_code == Role.SUPER_ADMIN:
             pass
-        elif role_code == Role.BRANCH_ADMIN:
+        elif role_code in (Role.BRANCH_ADMIN, Role.HR):
+            # Branch Admins and Human Resources are confined to their own branch.
             if str(batch.branch_id) != str(getattr(actor, 'branch_id', None)):
                 raise PermissionDeniedError(
                     'You can only send notifications to batches in your own branch.',

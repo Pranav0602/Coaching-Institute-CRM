@@ -48,6 +48,9 @@ OPERATIONS_VIEWERS = (
     Role.ADMISSION_COUNSELOR,
 )
 
+#: Roles that may read placement analytics (branch-scoped).
+PLACEMENT_VIEWERS = (Role.SUPER_ADMIN, Role.BRANCH_ADMIN, Role.HR)
+
 _MONEY = DecimalField(max_digits=14, decimal_places=2)
 
 
@@ -483,6 +486,103 @@ class DashboardAnalyticsService:
         ]
         table.sort(key=lambda row: row["revenue"], reverse=True)
         return table
+
+    # --------------------------------------------------------- placements
+
+    @staticmethod
+    def placement_metrics(actor: User, *, branch_id=None) -> dict:
+        """Branch-scoped placement metrics.
+
+        Open offers, total applications, interviews scheduled, placed students
+        and placement rate. Non-global callers are confined to their own branch;
+        ``branch_id`` can only narrow. Requires `HR`, `BRANCH_ADMIN` or
+        `SUPER_ADMIN`.
+        """
+        from placements.models import JobOffer, PlacementApplication, PlacementProfile
+
+        role_code = getattr(actor, "role_code", None)
+        if not (is_global(actor) or role_code in PLACEMENT_VIEWERS):
+            from institute_crm.exceptions import PermissionDeniedError
+
+            raise PermissionDeniedError(
+                "Only HR, Branch Admins and Super Admins can view placement analytics.",
+                code="role_not_permitted",
+            )
+
+        # Effective branch narrowing: global callers may pick; others are pinned.
+        effective_branch = None
+        if is_global(actor):
+            effective_branch = str(branch_id).strip() if branch_id else None
+        else:
+            effective_branch = getattr(actor, "branch_id", None)
+            if effective_branch is not None:
+                effective_branch = str(effective_branch)
+            # A non-global caller cannot narrow to another branch.
+            if branch_id and effective_branch and str(branch_id) != effective_branch:
+                effective_branch = effective_branch
+
+        offers = active(JobOffer)
+        if effective_branch:
+            offers = offers.filter(Q(branch_id=effective_branch) | Q(branch__isnull=True))
+        elif not is_global(actor):
+            offers = offers.filter(branch__isnull=True)
+
+        open_offers = offers.filter(status=JobOffer.STATUS_OPEN).count()
+        upcoming_drives = offers.filter(
+            status=JobOffer.STATUS_OPEN, drive_date__gte=timezone.now()
+        ).count()
+
+        # Applications are scoped by student branch.
+        from users_profiles.models import StudentProfile
+
+        student_scope = active(StudentProfile)
+        if effective_branch:
+            student_scope = student_scope.filter(
+                Q(user__branch_id=effective_branch) | Q(batch__branch_id=effective_branch, batch__is_deleted=False)
+            ).distinct()
+        total_students = student_scope.count()
+
+        applications = active(PlacementApplication)
+        # Count applications whose offer is in scope AND whose student is in scope.
+        app_filter = Q(job_offer__in=offers)
+        if effective_branch:
+            app_filter &= Q(student__in=student_scope)
+        applications = applications.filter(app_filter).distinct()
+
+        total_applications = applications.count()
+        interviews_scheduled = applications.filter(status=PlacementApplication.INTERVIEW_SCHEDULED).count()
+        selected = applications.filter(
+            status__in=(PlacementApplication.SELECTED, PlacementApplication.OFFER_ACCEPTED)
+        ).count()
+
+        placement_profiles = active(PlacementProfile).filter(student__in=student_scope)
+        placed_students = placement_profiles.filter(
+            placement_status=PlacementProfile.PLACED
+        ).count()
+        # Also count distinct students selected through applications (union semantic
+        # via max; a placed student with no profile flag still counts).
+        placed_via_apps = applications.filter(
+            status__in=(PlacementApplication.SELECTED, PlacementApplication.OFFER_ACCEPTED)
+        ).values("student_id").distinct().count()
+        placed_students = max(placed_students, placed_via_apps)
+
+        placement_rate = round(placed_students / total_students * 100, 1) if total_students else 0.0
+
+        return {
+            "open_offers": open_offers,
+            "upcoming_drives": upcoming_drives,
+            "total_applications": total_applications,
+            "active_applicants": applications.exclude(
+                status__in=(PlacementApplication.WITHDRAWN, PlacementApplication.INTERESTED)
+            ).count(),
+            "interviews_scheduled": interviews_scheduled,
+            "selected": selected,
+            "placed_students": placed_students,
+            "total_students": total_students,
+            "placement_rate": placement_rate,
+            "branch_id": effective_branch,
+            "all_branches": is_global(actor) and not effective_branch,
+        }
 
     @staticmethod
     def _exam_performance(batch_ids: list) -> list[dict]:

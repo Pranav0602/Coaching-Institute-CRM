@@ -61,6 +61,7 @@ urlpatterns = [
     path("api/v1/exams/", include("assignments_exams.urls")),
     path("api/v1/finance/", include("finance.urls")),
     path("api/v1/communications/", include("communications.urls")),
+    path("api/v1/placements/", include("placements.urls")),
     path("api/v1/rag/", include("rag.urls")),
     path("api/v1/analytics/dashboard/", DashboardAnalyticsView.as_view(), name='dashboard_analytics'),
     path("api/v1/users/me/whatsapp-preferences/", WhatsAppPreferenceView.as_view(), name='whatsapp_preferences'),

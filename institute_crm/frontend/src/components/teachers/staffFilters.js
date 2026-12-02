@@ -1,5 +1,5 @@
 // Pure staff-list filtering, shared by the page and tests.
-export const STAFF_ROLES = ['TEACHER', 'ADMISSION_COUNSELOR', 'ACCOUNTANT', 'RECEPTIONIST'];
+export const STAFF_ROLES = ['TEACHER', 'ADMISSION_COUNSELOR', 'ACCOUNTANT', 'RECEPTIONIST', 'HR'];
 
 const toArray = (value) => (Array.isArray(value) ? value : value ? [value] : []);
 

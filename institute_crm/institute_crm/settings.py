@@ -158,6 +158,7 @@ INSTALLED_APPS = [
     "assignments_exams",
     "finance",
     "communications",
+    "placements",
     "rag",
 ]
 

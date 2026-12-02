@@ -113,6 +113,10 @@ export const PERSONA_TABS: Record<Persona, TabConfig[]> = {
     { name: 'idcards', title: 'ID Cards', icon: ICONS.idcards },
     { name: 'more', title: 'More', icon: ICONS.more },
   ],
+  hr: [
+    { name: 'index', title: 'Overview', icon: ICONS.overview },
+    { name: 'more', title: 'More', icon: ICONS.more },
+  ],
 };
 
 /**

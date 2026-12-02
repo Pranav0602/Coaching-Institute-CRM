@@ -26,6 +26,24 @@ def _bool_param(raw):
         return None
     return raw.lower() in ('1', 'true', 'yes')
 
+
+def _open_offers_in_scope(actor):
+    """All active OPEN job offers (targets prefetched) for placement summary.
+
+    One query total; per-student eligibility is re-checked in memory. Keeps the
+    student directory's constant query bound.
+    """
+    try:
+        from placements.models import JobOffer
+
+        return list(
+            JobOffer.objects.filter(is_deleted=False, status=JobOffer.STATUS_OPEN)
+            .select_related("branch", "created_by")
+            .prefetch_related("target_courses", "target_batches")
+        )
+    except Exception:
+        return []
+
 #: Roles allowed to turn a scanned ID into a student record. Students and parents are
 #: excluded on purpose: an enrollment number is a lookup key, and letting any
 #: authenticated account resolve arbitrary ones turns it into an enumeration oracle.
@@ -73,6 +91,7 @@ class StudentProfileViewSet(viewsets.ModelViewSet):
                 'fee_summaries': FinanceService.bulk_student_fee_summaries(
                     [p.user_id for p in items]
                 ),
+                'placement_offers': _open_offers_in_scope(self.request.user),
             }
             return self.get_serializer(items, many=True, context=context)
 

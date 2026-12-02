@@ -12,6 +12,7 @@ export const ROLES = {
   PARENT: 'PARENT',
   ACCOUNTANT: 'ACCOUNTANT',
   RECEPTIONIST: 'RECEPTIONIST',
+  HR: 'HR',
 };
 
 export const AuthProvider = ({ children }) => {

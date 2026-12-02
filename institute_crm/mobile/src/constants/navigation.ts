@@ -16,6 +16,7 @@ export const PERSONA_GROUP: Record<Persona, string> = {
   parent: 'parent',
   accountant: 'accountant',
   reception: 'reception',
+  hr: 'hr',
 };
 
 export const personaFor = (role: Role | null | undefined): Persona =>

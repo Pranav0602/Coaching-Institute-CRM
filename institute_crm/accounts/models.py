@@ -26,6 +26,7 @@ class Role(models.Model):
     PARENT = 'PARENT'
     ACCOUNTANT = 'ACCOUNTANT'
     RECEPTIONIST = 'RECEPTIONIST'
+    HR = 'HR'
 
     ROLE_CHOICES = [
         (SUPER_ADMIN, 'Super Admin'),
@@ -36,6 +37,7 @@ class Role(models.Model):
         (PARENT, 'Parent'),
         (ACCOUNTANT, 'Accountant'),
         (RECEPTIONIST, 'Receptionist'),
+        (HR, 'Human Resources'),
     ]
 
     #: Roles permitted to administer other users and branch-wide configuration.

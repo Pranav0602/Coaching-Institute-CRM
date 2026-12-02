@@ -6,7 +6,8 @@ import {
 import {
   Dashboard, People, School, Assignment, EventNote,
   AttachMoney, Analytics, MenuBook, Badge,
-  SupportAgent, RecordVoiceOver, Quiz, ReceiptLong, FiberManualRecord, LibraryBooks, PersonAdd
+  SupportAgent, RecordVoiceOver, Quiz, ReceiptLong, FiberManualRecord, LibraryBooks, PersonAdd,
+  WorkOutline, Campaign
 } from '@mui/icons-material';
 import { useAuth, ROLES } from '../../context/AuthContext';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
@@ -53,6 +54,8 @@ export const Sidebar = ({ open, onClose }) => {
           { text: 'Staff Members', icon: <Badge />, path: '/teachers' },
           { text: 'Financial Accounts', icon: <AttachMoney />, path: '/finance' },
           { text: 'Reports & Analytics', icon: <Analytics />, path: '/reports' },
+          { text: 'Job Offers & Placements', icon: <WorkOutline />, path: '/placements' },
+          { text: 'Placement Alerts', icon: <Campaign />, path: '/placement-alerts' },
         ];
       case ROLES.BRANCH_ADMIN:
         return [
@@ -68,6 +71,8 @@ export const Sidebar = ({ open, onClose }) => {
           { text: 'Course Syllabi', icon: <MenuBook />, path: '/course-syllabi' },
           { text: 'Knowledge Base', icon: <LibraryBooks />, path: '/knowledge-base' },
           { text: 'Branch Revenue', icon: <AttachMoney />, path: '/finance' },
+          { text: 'Job Offers & Placements', icon: <WorkOutline />, path: '/placements' },
+          { text: 'Placement Alerts', icon: <Campaign />, path: '/placement-alerts' },
         ];
       case ROLES.ADMISSION_COUNSELOR: // legacy alias - same desk as RECEPTIONIST
         return [
@@ -102,6 +107,7 @@ export const Sidebar = ({ open, onClose }) => {
       case ROLES.STUDENT:
         return [
           { text: 'Student Portal', icon: <Dashboard />, path: '/' },
+          { text: 'Placements', icon: <WorkOutline />, path: '/placements' },
           { text: 'Class Timetable', icon: <EventNote />, path: '/timetable' },
           { text: 'My Assignments', icon: <Assignment />, path: '/assignments' },
           // No /marks or /fees routes exist; every other tap fell through to `*`
@@ -109,6 +115,14 @@ export const Sidebar = ({ open, onClose }) => {
           { text: 'Exam Performance', icon: <Quiz />, path: '/exams' },
           { text: 'Fee Receipts', icon: <ReceiptLong />, path: '/finance' },
           { text: 'Study Materials', icon: <MenuBook />, path: '/materials' },
+        ];
+      case ROLES.HR:
+        return [
+          { text: 'HR Dashboard', icon: <Dashboard />, path: '/' },
+          { text: 'Job Offers & Placements', icon: <WorkOutline />, path: '/placements' },
+          { text: 'Placement Alerts', icon: <Campaign />, path: '/placement-alerts' },
+          { text: 'Student Placement Directory', icon: <People />, path: '/placement-students' },
+          { text: 'Students Directory', icon: <People />, path: '/students' },
         ];
       case ROLES.PARENT:
         // No dedicated child-attendance/marks/fees routes exist; the ParentDashboard

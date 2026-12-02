@@ -72,7 +72,8 @@ class StudentDirectoryQueryBoundTests(APITestCase):
 
     def test_directory_constant_queries_paginated(self):
         self.client.force_authenticate(self.admin)
-        with self.assertNumQueries(8):
+        # +3 constant queries for placement_summary (placement prefetch x2 + offers scan).
+        with self.assertNumQueries(11):
             res = self.client.get('/api/v1/profiles/students/', {'page': 1, 'page_size': 5, 'branch_id': str(self.branch.pk)})
         self.assertEqual(res.status_code, 200, res.data)
         body = res.data.get('data', res.data)
@@ -82,7 +83,8 @@ class StudentDirectoryQueryBoundTests(APITestCase):
 
     def test_directory_constant_queries_unpaginated(self):
         self.client.force_authenticate(self.admin)
-        with self.assertNumQueries(7):
+        # +3 constant queries for placement_summary (placement prefetch x2 + offers scan).
+        with self.assertNumQueries(10):
             res = self.client.get('/api/v1/profiles/students/', {'branch_id': str(self.branch.pk)})
         self.assertEqual(res.status_code, 200, res.data)
 
