@@ -1,10 +1,11 @@
-import React, { useEffect, useMemo, useState, useCallback } from 'react';
+import React, { useEffect, useMemo, useState, useCallback, useRef } from 'react';
 import {
   Box, Typography, TextField, MenuItem, Card, CardContent, Grid,
   Chip, Button, Tabs, Tab, InputAdornment, CircularProgress, Alert, Stack,
 } from '@mui/material';
 import { Search, MenuBook, Visibility } from '@mui/icons-material';
 import api, { unwrapList } from '../services/api';
+import { useBranch } from '../context/BranchContext';
 import { SyllabusViewerDrawer } from '../components/syllabus/SyllabusViewerDrawer';
 
 const CourseSyllabiPage = () => {
@@ -21,27 +22,44 @@ const CourseSyllabiPage = () => {
   const [syllabus, setSyllabus] = useState(null);
   const [syllabusLoading, setSyllabusLoading] = useState(false);
 
+  // Branch scope comes solely from the top-nav selection; no per-section branch filter.
+  const { selectedBranchId, isSuperAdmin } = useBranch() || {};
+  // Monotonic request id: no stale-branch overwrite on rapid switching.
+  const requestSeq = useRef(0);
+
   const fetchAll = useCallback(async () => {
+    // Super admins are always branch-scoped; never fetch/show all branches at once.
+    if (isSuperAdmin && !selectedBranchId) { requestSeq.current += 1; setCourses([]); setDocs([]); setLoading(false); return; }
+    const seq = ++requestSeq.current;
     setLoading(true);
     setError(null);
     try {
+      const branchParams = selectedBranchId ? { branch_id: selectedBranchId } : {};
       const [courseRes, docRes, masterRes] = await Promise.all([
-        api.get('/academics/courses/'),
-        api.get('/rag/documents/', { params: { category: 'STUDY_GUIDE' } }).catch(() => ({ data: [] })),
-        api.get('/rag/documents/', { params: { category: 'COURSE_CATALOGUE' } }).catch(() => ({ data: [] })),
+        api.get('/academics/courses/', { params: branchParams }),
+        // branch_id on /rag/documents/
+        api.get('/rag/documents/', { params: { category: 'STUDY_GUIDE', ...branchParams } }).catch(() => ({ data: [] })),
+        api.get('/rag/documents/', { params: { category: 'COURSE_CATALOGUE', ...branchParams } }).catch(() => ({ data: [] })),
       ]);
+      if (seq !== requestSeq.current) return;
       setCourses(unwrapList(courseRes));
       setDocs(unwrapList(docRes));
       const masters = unwrapList(masterRes);
       setMasterDoc(masters.find((d) => d?.metadata_json?.doc_type === 'MASTER_CATALOGUE') || masters[0] || null);
     } catch (e) {
+      if (seq !== requestSeq.current) return;
       setError(e?.detail || e?.message || 'Could not load syllabi.');
     } finally {
-      setLoading(false);
+      if (seq === requestSeq.current) setLoading(false);
     }
-  }, []);
+  }, [selectedBranchId, isSuperAdmin]);
 
   useEffect(() => { fetchAll(); }, [fetchAll]);
+
+  // clear syllabus drawer state when branch changes
+  useEffect(() => {
+    setDrawerOpen(false); setSelectedCourse(null); setSyllabus(null); setSyllabusLoading(false);
+  }, [selectedBranchId]);
 
   const disciplines = useMemo(() => {
     const set = new Set(courses.map((c) => c.field_of_engineering).filter(Boolean));

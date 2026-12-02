@@ -19,6 +19,13 @@ from institute_crm.exceptions import ValidationFailed
 from institute_crm.pagination import OptionalPageNumberPagination
 from institute_crm.scoping import assert_role, is_global
 
+
+def _bool_param(raw):
+    """Parse an optional tri-state query parameter."""
+    if raw is None or raw == '':
+        return None
+    return raw.lower() in ('1', 'true', 'yes')
+
 #: Roles allowed to turn a scanned ID into a student record. Students and parents are
 #: excluded on purpose: an enrollment number is a lookup key, and letting any
 #: authenticated account resolve arbitrary ones turns it into an enumeration oracle.
@@ -49,7 +56,52 @@ class StudentProfileViewSet(viewsets.ModelViewSet):
             branch_id=params.get('branch_id'),
             branch_ids=branch_ids,
             search=params.get('search'),
+            is_active=_bool_param(params.get('is_active')),
+            admission_status=params.get('admission_status'),
         )
+
+    # ------------------------------------------------------------ list + metrics
+    def list(self, request, *args, **kwargs):
+        """Server-paginated directory + bulk-injected fee summaries (O(1) queries)."""
+        queryset = self.filter_queryset(self.get_queryset())
+
+        def build_serializer(items):
+            from finance.services.finance_service import FinanceService
+
+            context = {
+                **self.get_serializer_context(),
+                'fee_summaries': FinanceService.bulk_student_fee_summaries(
+                    [p.user_id for p in items]
+                ),
+            }
+            return self.get_serializer(items, many=True, context=context)
+
+        page = self.paginate_queryset(queryset)
+        if page is not None:
+            return self.get_paginated_response(build_serializer(page).data)
+        items = list(queryset)
+        return Response(build_serializer(items).data)
+
+    @action(detail=False, methods=['get'], url_path='metrics')
+    def metrics(self, request):
+        """Branch-scoped summary counts from SQL aggregates (not full roster)."""
+        from django.db.models import Count, Q
+        from django.utils import timezone
+
+        queryset = self.filter_queryset(self.get_queryset())
+        recent_cutoff = timezone.now() - timezone.timedelta(days=30)
+        agg = queryset.aggregate(
+            active_count=Count('reg_no', filter=Q(user__is_active=True, user__is_deleted=False, admission_status__in=['ACTIVE', 'ENROLLED'])),
+            recent_count=Count('reg_no', filter=Q(user__date_joined__gte=recent_cutoff)),
+            cancelled_count=Count('reg_no', filter=Q(admission_status='CANCELLED')),
+            total_count=Count('reg_no'),
+        )
+        return Response({
+            'active_count': agg['active_count'] or 0,
+            'recent_count': agg['recent_count'] or 0,
+            'cancelled_count': agg['cancelled_count'] or 0,
+            'total_count': agg['total_count'] or 0,
+        })
 
     def update(self, request, *args, **kwargs):
         # Unauthorized users are rejected before any object lookup.

@@ -97,6 +97,10 @@ class KnowledgeDocumentViewSet(viewsets.ModelViewSet):
         search = params.get("search")
         if search:
             qs = qs.filter(Q(title__icontains=search) | Q(content__icontains=search))
+        branch_id = params.get("branch_id")
+        if branch_id:
+            # Branch-scoped docs plus institute-wide (branch-less) docs; never another branch.
+            qs = qs.filter(Q(branch_id=branch_id) | Q(branch__isnull=True))
         return qs.order_by("-updated_at")
 
     def perform_create(self, serializer):
@@ -189,8 +193,16 @@ class RagStatsView(APIView):
     @extend_schema(responses=RagStatsResponseSerializer)
     def get(self, request):
         from rag.models import DocumentChunk
-        doc_count = KnowledgeDocument.objects.filter(is_deleted=False).count()
-        chunk_count = DocumentChunk.objects.filter(is_deleted=False).count()
+        docs = KnowledgeDocument.objects.filter(is_deleted=False)
+        chunks = DocumentChunk.objects.filter(is_deleted=False)
+        # Optional branch narrowing; branch-scoped + institute-wide (branch-less)
+        # docs, never another branch. Only ever narrows.
+        branch_id = request.query_params.get("branch_id")
+        if branch_id:
+            docs = docs.filter(Q(branch_id=branch_id) | Q(branch__isnull=True))
+            chunks = chunks.filter(Q(document__branch_id=branch_id) | Q(document__branch__isnull=True))
+        doc_count = docs.count()
+        chunk_count = chunks.filter(document__is_deleted=False).count() if branch_id else chunks.count()
         queries_count = RagQueryAudit.objects.count()
 
         return Response({

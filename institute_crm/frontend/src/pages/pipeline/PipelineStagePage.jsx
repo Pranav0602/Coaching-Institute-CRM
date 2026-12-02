@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Box, Typography, Grid, Button, Chip, Dialog, Paper,
   DialogTitle, DialogContent, DialogActions, TextField, MenuItem, Stack, CircularProgress,
@@ -9,6 +9,7 @@ import { useParams } from 'react-router-dom';
 import api from '../../services/api';
 import { PIPELINE_STAGES, STAGE_COLORS, STAGE_DESCRIPTIONS } from '../../constants/pipeline';
 import { LeadCard } from '../../components/leads/LeadCard';
+import { useBranch } from '../../context/BranchContext';
 
 export const PipelineStagePage = () => {
   const { stage } = useParams();
@@ -23,10 +24,16 @@ export const PipelineStagePage = () => {
   const [toast, setToast] = useState({ open: false, message: '', severity: 'success' });
   const [convertForm, setConvertForm] = useState({ course_id: '', batch_id: '', agreed_fee: 50000 });
 
+  // Branch scope comes solely from the top-nav selection; no per-section branch filter.
+  const { selectedBranchId, isSuperAdmin } = useBranch() || {};
+  // Monotonic request id: no stale-branch overwrite on rapid switching.
+  const requestSeq = useRef(0);
+
   useEffect(() => {
     fetchCoursesAndBatches();
     fetchLeads();
-  }, [decodedStage]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [decodedStage, selectedBranchId, isSuperAdmin]);
 
   const formatLead = (l) => ({
     id: l.id,
@@ -46,24 +53,32 @@ export const PipelineStagePage = () => {
   });
 
   const fetchLeads = async () => {
+    const seq = ++requestSeq.current;
+    if (isSuperAdmin && !selectedBranchId) { setLeads([]); setLoading(false); return; }
     setLoading(true);
     try {
-      const res = await api.get('/crm/leads/', { params: { stage: decodedStage } });
+      const params = { stage: decodedStage };
+      if (selectedBranchId) params.branch_id = selectedBranchId;
+      const res = await api.get('/crm/leads/', { params });
+      if (seq !== requestSeq.current) return;
       const apiData = res.data || res;
-      setLeads(Array.isArray(apiData) ? apiData.map(formatLead) : []);
+      const list = Array.isArray(apiData) ? apiData : (apiData?.results || []);
+      setLeads(list.map(formatLead));
     } catch (err) {
+      if (seq !== requestSeq.current) return;
       console.warn('Failed to fetch leads', err);
       setLeads([]);
     } finally {
-      setLoading(false);
+      if (seq === requestSeq.current) setLoading(false);
     }
   };
 
   const fetchCoursesAndBatches = async () => {
     try {
+      const params = selectedBranchId ? { branch_id: selectedBranchId } : {};
       const [cRes, bRes] = await Promise.all([
-        api.get('/academics/courses/'),
-        api.get('/academics/batches/')
+        api.get('/academics/courses/', { params }),
+        api.get('/academics/batches/', { params })
       ]);
       const cList = cRes.data?.results || cRes.data || [];
       const bList = bRes.data?.results || bRes.data || [];

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Box, Typography, Grid, Button, Chip, Dialog,
   DialogTitle, DialogContent, DialogActions, TextField, MenuItem, Stack, CircularProgress,
@@ -8,6 +8,7 @@ import {
 import { Add, Refresh, EventAvailable } from '@mui/icons-material';
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
+import { useBranch } from '../context/BranchContext';
 
 const STATUS_COLORS = {
   PENDING: 'warning',
@@ -28,40 +29,51 @@ const formatDate = (value) => {
 
 export const FollowUpsPage = () => {
   const { user } = useAuth();
+  // Branch scope comes solely from the top-nav selection; no per-section branch filter.
+  const { selectedBranchId, isSuperAdmin } = useBranch() || {};
   const [followUps, setFollowUps] = useState([]);
   const [leads, setLeads] = useState([]);
   const [loading, setLoading] = useState(true);
   const [openDialog, setOpenDialog] = useState(false);
   const [toast, setToast] = useState({ open: false, message: '', severity: 'success' });
   const [form, setForm] = useState({ lead: '', scheduled_date: '', remarks: '' });
+  // Monotonic request id: no stale-branch overwrite on rapid switching.
+  const requestSeq = useRef(0);
 
-  const fetchAll = async () => {
+  const fetchAll = useCallback(async () => {
+    const seq = ++requestSeq.current;
+    if (isSuperAdmin && !selectedBranchId) { setFollowUps([]); setLeads([]); setLoading(false); return; }
     setLoading(true);
     try {
+      const params = selectedBranchId ? { branch_id: selectedBranchId } : {};
       const [fRes, lRes] = await Promise.all([
-        api.get('/crm/follow-ups/'),
-        api.get('/crm/leads/'),
+        api.get('/crm/follow-ups/', { params }),
+        api.get('/crm/leads/', { params }),
       ]);
+      if (seq !== requestSeq.current) return;
       const fData = fRes.data || fRes;
       const lData = lRes.data || lRes;
-      setFollowUps(Array.isArray(fData) ? fData : []);
-      setLeads(Array.isArray(lData) ? lData.map(l => ({
+      const fList = Array.isArray(fData) ? fData : (fData?.results || []);
+      const lList = Array.isArray(lData) ? lData : (lData?.results || []);
+      setFollowUps(fList);
+      setLeads(lList.map(l => ({
         id: l.id,
         name: l.name,
         stage: l.stage,
         course: l.course_title || l.target_course || 'General',
         branch: l.branch_name,
-      })) : []);
+      })));
     } catch (e) {
+      if (seq !== requestSeq.current) return;
       console.warn('Failed to load follow-ups', e);
       setFollowUps([]);
       setLeads([]);
     } finally {
-      setLoading(false);
+      if (seq === requestSeq.current) setLoading(false);
     }
-  };
+  }, [selectedBranchId, isSuperAdmin]);
 
-  useEffect(() => { fetchAll(); }, []);
+  useEffect(() => { fetchAll(); }, [fetchAll]);
 
   const handleSchedule = async () => {
     try {

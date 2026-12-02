@@ -1,10 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import {
   Alert, Box, Button, Card, Chip, MenuItem, Snackbar, Stack, Table, TableBody,
   TableCell, TableHead, TableRow, TextField, Typography,
 } from '@mui/material';
 import { Refresh } from '@mui/icons-material';
 import api, { unwrapList, unwrapData } from '../services/api';
+import { useBranch } from '../context/BranchContext';
 import { PageHeader, MetricCards } from './PageLayout';
 
 export const AssignmentsPage = () => {
@@ -15,33 +16,51 @@ export const AssignmentsPage = () => {
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState({ open: false, message: '', severity: 'success' });
 
+  // Branch scope comes solely from the top-nav selection; no per-section branch filter.
+  const { selectedBranchId, isSuperAdmin } = useBranch() || {};
+
   const loadBatches = async () => {
+    // Super admins are always branch-scoped; never fetch/show all branches at once.
+    if (isSuperAdmin && !selectedBranchId) { setBatches([]); return; }
     try {
-      const res = await api.get('/academics/batches/');
+      const params = selectedBranchId ? { branch_id: selectedBranchId } : {};
+      const res = await api.get('/academics/batches/', { params });
       setBatches(unwrapList(res));
     } catch (e) {
       setToast({ open: true, message: 'Could not load batches.', severity: 'error' });
     }
   };
 
+  const reportSeq = useRef(0);
   const loadReport = async (bid) => {
     if (!bid) { setReport(null); return; }
+    const seq = ++reportSeq.current;
     setLoading(true);
     try {
       const res = await api.get(`/assignments/assignments/batch-report/?batch_id=${bid}`);
+      if (seq !== reportSeq.current) return;
       setReport(unwrapData(res));
       setAssignmentIdx(0);
     } catch (e) {
+      if (seq !== reportSeq.current) return;
       setToast({ open: true, message: e?.detail || 'Could not load assignment report.', severity: 'error' });
       setReport(null);
     } finally {
-      setLoading(false);
+      if (seq === reportSeq.current) setLoading(false);
     }
   };
 
+  // Re-scope batches whenever the selected branch changes; drop any selection outside it.
   useEffect(() => {
-    (async () => { setLoading(true); await loadBatches(); setLoading(false); })();
-  }, []);
+    (async () => {
+      setLoading(true);
+      await loadBatches();
+      setBatchId('');
+      setReport(null);
+      setLoading(false);
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedBranchId]);
 
   useEffect(() => { if (batchId) loadReport(batchId); }, [batchId]);
 

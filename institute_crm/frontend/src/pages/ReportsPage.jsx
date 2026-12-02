@@ -1,10 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Box, Card, CardContent, Grid, Typography, Table, TableBody, TableCell,
   TableHead, TableRow, Skeleton,
 } from '@mui/material';
 import { PageHeader } from './PageLayout';
 import api, { unwrapData } from '../services/api';
+import { useBranch } from '../context/BranchContext';
 import { Alert, Button } from '@mui/material';
 
 const fmtMoney = (value) =>
@@ -24,21 +25,30 @@ export const ReportsPage = () => {
   const [error, setError] = useState(null);
   const [errorDetail, setErrorDetail] = useState('');
 
-  const fetchReport = () => {
+  // Branch comes solely from the top-nav selection; every metric re-scopes with it.
+  const { selectedBranchId, isSuperAdmin } = useBranch() || {};
+  // Monotonic request id: no stale-branch overwrite on rapid switching.
+  const requestSeq = useRef(0);
+
+  const fetchReport = useCallback(() => {
+    // Super admins are always branch-scoped; never fall back to all branches.
+    if (isSuperAdmin && !selectedBranchId) { requestSeq.current += 1; setData(null); setLoading(false); return; }
+    const seq = ++requestSeq.current;
     setLoading(true);
     setError(null);
     setErrorDetail('');
     api
-      .get('/analytics/dashboard/')
-      .then((res) => setData(unwrapData(res) ?? null))
+      .get('/analytics/dashboard/', { params: selectedBranchId ? { branch_id: selectedBranchId } : {} })
+      .then((res) => { if (seq !== requestSeq.current) return; setData(unwrapData(res) ?? null); })
       .catch((err) => {
+        if (seq !== requestSeq.current) return;
         setError(err?.detail || 'Could not reach the analytics service.');
         setErrorDetail(err?.message || '');
       })
-      .finally(() => setLoading(false));
-  };
+      .finally(() => { if (seq === requestSeq.current) setLoading(false); });
+  }, [selectedBranchId, isSuperAdmin]);
 
-  useEffect(() => { fetchReport(); }, []);
+  useEffect(() => { fetchReport(); }, [fetchReport]);
 
   const cards = data?.cards || {};
 
@@ -67,7 +77,7 @@ export const ReportsPage = () => {
     <Box>
       <PageHeader
         title="Reports & Analytics"
-        subtitle="A concise view of institute performance and operational trends."
+        subtitle={selectedBranchId ? 'Branch-scoped performance and operational trends.' : 'Select a branch in the top bar to view reports.'}
       />
       {error && (
         <Alert severity="error" sx={{ mb: 2 }} action={<Button size="small" color="inherit" onClick={fetchReport}>Retry</Button>}>

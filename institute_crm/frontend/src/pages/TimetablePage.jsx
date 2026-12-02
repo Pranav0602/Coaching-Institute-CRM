@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import {
   Alert, Box, Button, CircularProgress, Dialog, DialogActions, DialogContent,
   DialogTitle, IconButton, MenuItem, Paper, Snackbar, Stack, Table, TableBody,
@@ -6,6 +6,7 @@ import {
 } from '@mui/material';
 import { Add, DeleteOutline, EventBusy, Refresh } from '@mui/icons-material';
 import api from '../services/api';
+import { useBranch } from '../context/BranchContext';
 
 const DAYS = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'];
 const initialForm = { batch: '', subject: '', teacher: '', day_of_week: 'MONDAY', start_time: '', end_time: '', room_number: '' };
@@ -25,19 +26,28 @@ export const TimetablePage = () => {
   const [deleting, setDeleting] = useState(null);
   const [form, setForm] = useState(initialForm);
   const [toast, setToast] = useState({ open: false, message: '', severity: 'success' });
+  // Branch scope comes solely from the top-nav selection; no per-section branch filter.
+  const { selectedBranchId, isSuperAdmin } = useBranch() || {};
+  // Monotonic request id: no stale-branch overwrite on rapid switching.
+  const requestSeq = useRef(0);
 
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
+    const seq = ++requestSeq.current;
+    if (isSuperAdmin && !selectedBranchId) { setSessions([]); setBatches([]); setLoading(false); return; }
     setLoading(true);
     try {
+      const params = selectedBranchId ? { branch_id: selectedBranchId } : {};
       const [sessionRes, batchRes, subjectRes, teacherRes] = await Promise.all([
-        api.get('/academics/timetables/'), api.get('/academics/batches/'), api.get('/academics/subjects/'), api.get('/accounts/users/?role=TEACHER'),
+        api.get('/academics/timetables/', { params }), api.get('/academics/batches/', { params }), api.get('/academics/subjects/'), api.get('/accounts/users/', { params: { role: 'TEACHER', ...params } }),
       ]);
+      if (seq !== requestSeq.current) return;
       setSessions(listOf(sessionRes)); setBatches(listOf(batchRes)); setSubjects(listOf(subjectRes)); setTeachers(listOf(teacherRes));
     } catch (error) {
+      if (seq !== requestSeq.current) return;
       setToast({ open: true, message: errorMessage(error), severity: 'error' });
-    } finally { setLoading(false); }
-  };
-  useEffect(() => { loadData(); }, []);
+    } finally { if (seq === requestSeq.current) setLoading(false); }
+  }, [selectedBranchId, isSuperAdmin]);
+  useEffect(() => { loadData(); }, [loadData]);
   const updateForm = (field) => (event) => setForm((current) => ({ ...current, [field]: event.target.value }));
   const closeAdd = () => { if (!saving) { setAddOpen(false); setForm(initialForm); } };
   const addSession = async () => {

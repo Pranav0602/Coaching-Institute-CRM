@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState, useCallback } from 'react';
 import {
   Alert, Box, Button, Card, CardContent, Chip, CircularProgress, Dialog,
   DialogActions, DialogContent, DialogTitle, Drawer, Grid, LinearProgress,
@@ -6,7 +6,7 @@ import {
   TableRow, Tabs, TextField, Typography,
 } from '@mui/material';
 import { Refresh } from '@mui/icons-material';
-import { useAuth, ROLES } from '../context/AuthContext';
+import { useBranch } from '../context/BranchContext';
 import api, { unwrapList, unwrapData } from '../services/api';
 
 const listOf = (res) => unwrapList(res);
@@ -16,13 +16,12 @@ const healthColor = (h) => (h === 'AT_RISK' ? 'error' : h === 'NEEDS_ATTENTION' 
 const healthLabel = (h) => (h === 'AT_RISK' ? 'At Risk' : h === 'NEEDS_ATTENTION' ? 'Needs Attention' : 'On Track');
 
 export const BatchProgressPage = () => {
-  const { activeRole } = useAuth();
-  const isSuperAdmin = activeRole === ROLES.SUPER_ADMIN;
   const [batches, setBatches] = useState([]);
-  const [branches, setBranches] = useState([]);
   const [courses, setCourses] = useState([]);
   const [teachers, setTeachers] = useState([]);
-  const [filters, setFilters] = useState({ branch_id: '', course_id: '', status: '', search: '' });
+  // Branch scope comes solely from the top-nav selection; no per-section branch filter.
+  const { selectedBranchId, isSuperAdmin } = useBranch() || {};
+  const [filters, setFilters] = useState({ course_id: '', status: '', search: '' });
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState(null);
   const [detail, setDetail] = useState(null);
@@ -38,35 +37,42 @@ export const BatchProgressPage = () => {
   const [assignmentReport, setAssignmentReport] = useState(null);
   const [examReport, setExamReport] = useState(null);
 
-  const loadAll = async () => {
+  // Monotonic request id: no stale-branch overwrite on rapid switching.
+  const requestSeq = useRef(0);
+
+  const loadAll = useCallback(async () => {
+    const seq = ++requestSeq.current;
+    // Super admins are always branch-scoped; never fetch/show all branches at once.
+    if (isSuperAdmin && !selectedBranchId) { setBatches([]); setLoading(false); return; }
     setLoading(true);
     try {
       const params = new URLSearchParams();
-      if (filters.branch_id) params.set('branch_id', filters.branch_id);
+      if (selectedBranchId) params.set('branch_id', selectedBranchId);
       if (filters.course_id) params.set('course_id', filters.course_id);
       if (filters.status) params.set('status', filters.status);
       if (filters.search) params.set('search', filters.search);
       const qs = params.toString() ? `?${params.toString()}` : '';
-      const [summaryRes, branchRes, courseRes, teacherRes] = await Promise.all([
+      const courseParams = selectedBranchId ? { branch_id: selectedBranchId } : {};
+      const teacherParams = selectedBranchId ? `&branch_id=${selectedBranchId}` : '';
+      const [summaryRes, courseRes, teacherRes] = await Promise.all([
         api.get(`/academics/batches/progress-summary/${qs}`).catch(() => ({ data: [] })),
-        isSuperAdmin ? api.get('/accounts/branches/').catch(() => ({ data: [] })) : Promise.resolve({ data: [] }),
-        api.get('/academics/courses/').catch(() => ({ data: [] })),
-        api.get('/accounts/users/?role=TEACHER').catch(() => ({ data: [] })),
+        api.get('/academics/courses/', { params: courseParams }).catch(() => ({ data: [] })),
+        api.get(`/accounts/users/?role=TEACHER${teacherParams}`).catch(() => ({ data: [] })),
       ]);
       const summary = dataOf(summaryRes);
+      if (seq !== requestSeq.current) return;
       setBatches(Array.isArray(summary) ? summary : []);
-      setBranches(listOf(branchRes));
       setCourses(listOf(courseRes));
       setTeachers(listOf(teacherRes));
     } catch (e) {
+      if (seq !== requestSeq.current) return;
       setToast({ open: true, message: 'Could not load batch progress.', severity: 'error' });
     } finally {
-      setLoading(false);
+      if (seq === requestSeq.current) setLoading(false);
     }
-  };
+  }, [selectedBranchId, isSuperAdmin, filters.course_id, filters.status, filters.search]);
 
-  useEffect(() => { loadAll(); }, []);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { loadAll(); }, [loadAll]);
 
   const applyFilters = () => loadAll();
   const updateFilter = (f) => (e) => setFilters((c) => ({ ...c, [f]: e.target.value }));
@@ -144,12 +150,6 @@ export const BatchProgressPage = () => {
 
       <Card sx={{ p: 2, mb: 3 }}>
         <Stack direction={{ xs: 'column', md: 'row' }} spacing={2}>
-          {isSuperAdmin && (
-            <TextField select fullWidth label="Branch" value={filters.branch_id} onChange={updateFilter('branch_id')}>
-              <MenuItem value="">All Branches</MenuItem>
-              {branches.map((b) => <MenuItem key={b.id} value={b.id}>{b.name}</MenuItem>)}
-            </TextField>
-          )}
           <TextField select fullWidth label="Course" value={filters.course_id} onChange={updateFilter('course_id')}>
             <MenuItem value="">All Courses</MenuItem>
             {courses.map((c) => <MenuItem key={c.id} value={c.id}>{c.title}</MenuItem>)}

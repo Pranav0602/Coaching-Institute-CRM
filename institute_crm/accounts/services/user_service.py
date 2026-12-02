@@ -15,6 +15,7 @@ callers too.
 from __future__ import annotations
 
 import logging
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -108,11 +109,19 @@ class UserService:
             return base.filter(branch_id=actor.branch_id, role__code=Role.STUDENT)
         return base.filter(pk=actor.pk)
 
+    #: Staff roles surfaced by staff directories (no STUDENT/PARENT accounts).
+    STAFF_ROLES = (
+        Role.TEACHER, Role.ADMISSION_COUNSELOR, Role.ACCOUNTANT, Role.RECEPTIONIST,
+        Role.BRANCH_ADMIN, Role.SUPER_ADMIN,
+    )
+
     @staticmethod
     def filter_users(
         actor: User,
         *,
         role: str | None = None,
+        roles: Any | None = None,
+        staff_only: bool = False,
         branch_id: Any | None = None,
         branch_ids: Any | None = None,
         search: str | None = None,
@@ -124,25 +133,47 @@ class UserService:
         batch_id: Any | None = None,
     ) -> QuerySet[User]:
         """Apply list filters on top of the actor's visibility scope."""
+        from django.db.models import Q
+
         queryset = UserService.visible_users(actor)
 
         if role:
             queryset = queryset.filter(role__code=role)
-        if branch_id:
-            queryset = queryset.filter(branch_id=branch_id)
-        # Optional multi-branch narrowing. Only ever narrows; the visibility
-        # scope above already bounds what a non-global caller can see, so a
-        # caller can never widen reach by passing a branch filter. Accepts a
-        # repeated query param, an axios `branch_ids[]`, a comma-joined string,
-        # or a list; blanks and commas inside elements are normalised out.
+        # Multi-role filtering: `roles=TEACHER,ADMISSION_COUNSELOR,...` or repeated
+        # `roles` params. Only ever narrows.
+        if roles:
+            role_list = normalise_id_list(roles)
+            if role_list:
+                queryset = queryset.filter(role__code__in=role_list)
+        # `staff_only=true`: exclude student/parent accounts; no full roster download.
+        if staff_only:
+            queryset = queryset.filter(role__code__in=UserService.STAFF_ROLES)
+        # Branch narrowing. Only ever narrows; the visibility scope above already
+        # bounds a non-global caller. Accepts a single value, repeated params, an
+        # axios `branch_ids[]`, or comma-joined; blanks normalised out.
+        # Teachers are also surfaced when assigned to the branch via
+        # ``TeacherAssignment`` or ``Batch.teachers`` (not only ``User.branch``).
+        requested_branch_ids: list[str] = []
         if branch_ids:
-            ids = normalise_id_list(branch_ids)
-            if ids:
-                queryset = queryset.filter(branch_id__in=ids)
+            requested_branch_ids = normalise_id_list(branch_ids)
+        combined_branches = ([branch_id] if branch_id else []) + requested_branch_ids
+        combined_branches = [str(b) for b in combined_branches if b]
+        if combined_branches:
+            queryset = queryset.filter(
+                Q(branch_id__in=combined_branches)
+                | Q(
+                    role__code=Role.TEACHER,
+                    teacher_assignments__branch_id__in=combined_branches,
+                    teacher_assignments__is_deleted=False,
+                )
+                | Q(
+                    role__code=Role.TEACHER,
+                    assigned_batches__branch_id__in=combined_branches,
+                    assigned_batches__is_deleted=False,
+                )
+            ).distinct()
         if is_active is not None:
             queryset = queryset.filter(is_active=is_active)
-
-        from django.db.models import Q
 
         if search:
             term = search.strip()
@@ -460,27 +491,41 @@ class UserService:
 
         # Installment plan at admission, atomic with admission. If schedule
         # validation fails, the whole transaction rolls back - no partially
-        # admitted student.
+        # admitted student. Supports duration-driven scheduling + down payment;
+        # explicit `installments` rows remain supported for backwards compatibility.
         installment_plan = None
         raw_installments = payload.get("installments")
         num_installments = payload.get("num_installments")
-        if raw_installments or num_installments:
+        installment_duration = payload.get("installment_duration")
+        try:
+            down_payment_amount = Decimal(str(payload.get("down_payment") or 0))
+        except (InvalidOperation, ValueError, TypeError):
+            raise ValidationFailed(
+                "down_payment must be a number.", field_errors={"down_payment": ["Enter a valid amount."]},
+            )
+        first_payment_date = payload.get("first_payment_date")
+        create_plan = (
+            raw_installments is not None
+            or num_installments
+            or installment_duration
+            or down_payment_amount > 0
+        )
+        if create_plan:
             from finance.models import StudentFeePlan
             from finance.services.finance_service import FinanceService
 
             agreed_fee = payload.get("agreed_fee") or 0
-            installments = raw_installments
-            if installments is None:
-                # number-only request: require explicit per-installment rows;
-                # the server will NOT silently invent dates/amounts.
-                raise ValidationFailed(
-                    "Provide a dated installment row for each installment.",
-                    field_errors={"installments": ["Enter a due date and amount for every installment."]},
-                )
-            # normalise simple {"due_date","amount"} rows
-            cleaned = []
-            for row in installments:
-                cleaned.append({"due_date": row.get("due_date"), "amount": row.get("amount")})
+            # normalise simple {"due_date","amount"} rows when explicit rows given
+            cleaned = None
+            if raw_installments is not None:
+                cleaned = [
+                    {"due_date": row.get("due_date"), "amount": row.get("amount")}
+                    for row in raw_installments
+                ]
+            # course tenure for automatic installment count when not specified
+            duration_months = None
+            if course is not None:
+                duration_months = getattr(course, "duration_months", None)
             installment_plan = FinanceService.create_fee_plan(
                 actor=actor,
                 student_user=user,
@@ -488,6 +533,12 @@ class UserService:
                 installments=cleaned,
                 num_installments=num_installments,
                 source=StudentFeePlan.SOURCE_ADMISSION,
+                installment_duration=installment_duration,
+                down_payment=down_payment_amount,
+                down_payment_mode=payload.get("down_payment_mode") or "CASH",
+                down_payment_reference=payload.get("down_payment_reference"),
+                first_payment_date=first_payment_date,
+                duration_months=duration_months,
             )
 
         enrolment = None

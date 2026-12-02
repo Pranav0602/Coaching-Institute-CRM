@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   Box, Typography, Grid, Button, Dialog,
   DialogTitle, DialogContent, DialogActions, TextField, MenuItem, Stack, CircularProgress,
@@ -8,6 +8,10 @@ import { Refresh, CheckCircle } from '@mui/icons-material';
 import api from '../services/api';
 import { STAGE_COLORS } from '../constants/pipeline';
 import { LeadCard } from '../components/leads/LeadCard';
+import { useBranch } from '../context/BranchContext';
+import {
+  INSTALLMENT_DURATIONS, DOWN_PAYMENT_MODES, buildSchedulePreview, remainingFee, todayStr,
+} from '../components/students/installmentSchedule';
 
 const CONVERTIBLE_STAGES = ['Demo Attended', 'Admission Pending'];
 
@@ -19,7 +23,16 @@ export const LeadConversionPage = () => {
   const [openConvert, setOpenConvert] = useState(false);
   const [selectedLead, setSelectedLead] = useState(null);
   const [toast, setToast] = useState({ open: false, message: '', severity: 'success' });
-  const [convertForm, setConvertForm] = useState({ course_id: '', batch_id: '', agreed_fee: 50000 });
+  const [convertForm, setConvertForm] = useState({
+    course_id: '', batch_id: '', agreed_fee: 50000,
+    installment_duration: 'MONTHLY', first_payment_date: todayStr(),
+    down_payment: 0, down_payment_mode: 'CASH', down_payment_reference: '',
+  });
+
+  // Branch scope comes solely from the top-nav selection; no per-section branch filter.
+  const { selectedBranchId, isSuperAdmin } = useBranch() || {};
+  const leadsSeq = useRef(0);
+  const coursesSeq = useRef(0);
 
   const formatLead = (l, stage) => ({
     id: l.id,
@@ -38,51 +51,87 @@ export const LeadConversionPage = () => {
     source: l.source,
   });
 
-  const fetchLeads = async () => {
+  const fetchLeads = useCallback(async () => {
+    const seq = ++leadsSeq.current;
+    if (isSuperAdmin && !selectedBranchId) { setLeads([]); setLoading(false); return; }
     setLoading(true);
     try {
-      const queries = await Promise.all(CONVERTIBLE_STAGES.map(stage => api.get('/crm/leads/', { params: { stage } })));
+      const leadParams = selectedBranchId ? { branch_id: selectedBranchId } : {};
+      const queries = await Promise.all(CONVERTIBLE_STAGES.map(stage => api.get('/crm/leads/', { params: { stage, ...leadParams } })));
+      if (seq !== leadsSeq.current) return;
       const combined = [];
       queries.forEach((res, i) => {
         const data = res.data || res;
-        if (Array.isArray(data)) combined.push(...data.map(l => formatLead(l, CONVERTIBLE_STAGES[i])));
+        const list = Array.isArray(data) ? data : (data?.results || data?.data || []);
+        combined.push(...list.map(l => formatLead(l, CONVERTIBLE_STAGES[i])));
       });
       setLeads(combined);
     } catch (err) {
+      if (seq !== leadsSeq.current) return;
       console.warn('Failed to fetch convertible leads', err);
       setLeads([]);
     } finally {
-      setLoading(false);
+      if (seq === leadsSeq.current) setLoading(false);
     }
-  };
+  }, [selectedBranchId, isSuperAdmin]);
 
-  const fetchCoursesAndBatches = async () => {
+  const fetchCoursesAndBatches = useCallback(async () => {
+    const seq = ++coursesSeq.current;
     try {
+      const params = selectedBranchId ? { branch_id: selectedBranchId } : {};
       const [cRes, bRes] = await Promise.all([
-        api.get('/academics/courses/'),
-        api.get('/academics/batches/')
+        api.get('/academics/courses/', { params }),
+        api.get('/academics/batches/', { params }),
       ]);
-      const cList = cRes.data?.results || cRes.data || [];
-      const bList = bRes.data?.results || bRes.data || [];
+      if (seq !== coursesSeq.current) return;
+      const cList = cRes.data?.results || cRes.data?.data || cRes.data || [];
+      const bList = bRes.data?.results || bRes.data?.data || bRes.data || [];
       setCourses(Array.isArray(cList) ? cList : []);
       setBatches(Array.isArray(bList) ? bList : []);
     } catch {
       console.warn('Fallback course/batch selection');
     }
-  };
+  }, [selectedBranchId]);
 
   useEffect(() => {
+    // reset stale cross-branch state on branch switch
+    setLeads([]);
+    setCourses([]);
+    setBatches([]);
+    setOpenConvert(false);
     fetchCoursesAndBatches();
     fetchLeads();
-  }, []);
+  }, [fetchCoursesAndBatches, fetchLeads, selectedBranchId]);
+
+  // duration-driven preview for conversion dialog
+  const convertCourse = useMemo(() => courses.find(c => String(c.id) === String(convertForm.course_id)), [courses, convertForm.course_id]);
+  const schedulePreview = useMemo(() => buildSchedulePreview({
+    agreedFee: Number(convertForm.agreed_fee || 0),
+    downPayment: Number(convertForm.down_payment || 0),
+    duration: convertForm.installment_duration,
+    firstPaymentDate: convertForm.first_payment_date,
+    numInstallments: null,
+    durationMonths: convertCourse?.duration_months || null,
+  }), [convertForm, convertCourse]);
 
   const handleConvertLead = async () => {
     try {
       if (selectedLead) {
-        await api.post(`/crm/leads/${selectedLead.id}/convert/`, convertForm);
+        const payload = {
+          course_id: convertForm.course_id,
+          batch_id: convertForm.batch_id,
+          agreed_fee: Number(convertForm.agreed_fee || 0),
+          installment_duration: convertForm.installment_duration,
+          first_payment_date: convertForm.first_payment_date,
+          down_payment: Number(convertForm.down_payment || 0),
+          down_payment_mode: convertForm.down_payment_mode,
+        };
+        if (convertForm.down_payment_reference.trim()) payload.down_payment_reference = convertForm.down_payment_reference.trim();
+        await api.post(`/crm/leads/${selectedLead.id}/convert/`, payload);
       }
-    } catch {
-      console.log('Conversion simulation');
+    } catch (e) {
+      setToast({ open: true, message: e?.message || 'Conversion failed', severity: 'error' });
+      return;
     }
     setLeads(prev => prev.filter(l => l.id !== selectedLead.id));
     setOpenConvert(false);
@@ -119,15 +168,15 @@ export const LeadConversionPage = () => {
                 showBatchAssign
                 onConvert={(l) => {
                   setSelectedLead(l);
-                  setConvertForm({ course_id: l.course_id, batch_id: l.batch_id, agreed_fee: 50000 });
+                  setConvertForm({
+                    course_id: l.course_id, batch_id: l.batch_id, agreed_fee: 50000,
+                    installment_duration: 'MONTHLY', first_payment_date: todayStr(),
+                    down_payment: 0, down_payment_mode: 'CASH', down_payment_reference: '',
+                  });
                   setOpenConvert(true);
                 }}
                 onStageChange={async (l, newStage) => {
-                  try {
-                    await api.patch(`/crm/leads/${l.id}/`, { stage: newStage });
-                  } catch {
-                    console.warn('Stage update fallback');
-                  }
+                  try { await api.patch(`/crm/leads/${l.id}/`, { stage: newStage }); } catch { console.warn('Stage update fallback'); }
                   setLeads(prev => prev.filter(x => x.id !== l.id));
                   setToast({ open: true, message: `Moved ${l.name} to stage "${newStage}"`, severity: 'info' });
                 }}
@@ -136,9 +185,7 @@ export const LeadConversionPage = () => {
                     await api.patch(`/crm/leads/${l.id}/`, { batch: batchId });
                     setLeads(prev => prev.map(x => x.id === l.id ? { ...x, batch_id: batchId } : x));
                     fetchLeads();
-                  } catch (e) {
-                    console.warn('Batch assignment fallback:', e);
-                  }
+                  } catch (e) { console.warn('Batch assignment fallback:', e); }
                 }}
               />
             </Grid>
@@ -153,58 +200,45 @@ export const LeadConversionPage = () => {
             Converting <strong>{selectedLead?.name}</strong> ({selectedLead?.branch}) will create a Student User Account, provision login, and assign a batch.
           </Typography>
           <Stack spacing={2}>
-            <TextField
-              select
-              label="Select Course"
-              fullWidth
-              value={convertForm.course_id}
-              onChange={(e) => setConvertForm({ ...convertForm, course_id: e.target.value })}
-            >
-              {courses.length > 0 ? courses.map(c => (
-                <MenuItem key={c.id} value={c.id}>{c.title} ({c.code})</MenuItem>
-              )) : (
-                <MenuItem value="">Select a course</MenuItem>
-              )}
+            <TextField select label="Select Course" fullWidth value={convertForm.course_id} onChange={(e) => setConvertForm({ ...convertForm, course_id: e.target.value })}>
+              {courses.length > 0 ? courses.map(c => <MenuItem key={c.id} value={c.id}>{c.title} ({c.code})</MenuItem>) : <MenuItem value="">Select a course</MenuItem>}
             </TextField>
-            <TextField
-              select
-              label="Select Batch Section"
-              fullWidth
-              value={convertForm.batch_id}
-              onChange={(e) => setConvertForm({ ...convertForm, batch_id: e.target.value })}
-            >
-              {batches.length > 0 ? batches.map(b => (
-                <MenuItem key={b.id} value={b.id}>{b.name} ({b.code})</MenuItem>
-              )) : (
-                <MenuItem value="">Select a batch</MenuItem>
-              )}
+            <TextField select label="Select Batch Section" fullWidth value={convertForm.batch_id} onChange={(e) => setConvertForm({ ...convertForm, batch_id: e.target.value })}>
+              {batches.length > 0 ? batches.map(b => <MenuItem key={b.id} value={b.id}>{b.name} ({b.code})</MenuItem>) : <MenuItem value="">Select a batch</MenuItem>}
             </TextField>
-            <TextField
-              label="Agreed Fee Amount (INR)"
-              fullWidth
-              type="number"
-              value={convertForm.agreed_fee}
-              onChange={(e) => setConvertForm({ ...convertForm, agreed_fee: e.target.value })}
-            />
+            <TextField label="Agreed Fee Amount (INR)" fullWidth type="number" value={convertForm.agreed_fee} onChange={(e) => setConvertForm({ ...convertForm, agreed_fee: e.target.value })} />
+
+            <TextField select label="Payment Duration / Interval" fullWidth value={convertForm.installment_duration} onChange={(e) => setConvertForm({ ...convertForm, installment_duration: e.target.value })}>
+              {INSTALLMENT_DURATIONS.map((d) => <MenuItem key={d.value} value={d.value}>{d.label}</MenuItem>)}
+            </TextField>
+            <TextField label="First Payment / Down Payment Date" type="date" fullWidth InputLabelProps={{ shrink: true }} value={convertForm.first_payment_date} onChange={(e) => setConvertForm({ ...convertForm, first_payment_date: e.target.value })} />
+            <TextField label="Down Payment (₹)" type="number" fullWidth value={convertForm.down_payment} onChange={(e) => setConvertForm({ ...convertForm, down_payment: e.target.value })} inputProps={{ min: 0, step: '0.01' }} />
+            <TextField select label="Payment Mode" fullWidth value={convertForm.down_payment_mode} onChange={(e) => setConvertForm({ ...convertForm, down_payment_mode: e.target.value })} disabled={Number(convertForm.down_payment || 0) <= 0}>
+              {DOWN_PAYMENT_MODES.map((m) => <MenuItem key={m} value={m}>{m}</MenuItem>)}
+            </TextField>
+            <TextField label="Reference Number" fullWidth value={convertForm.down_payment_reference} onChange={(e) => setConvertForm({ ...convertForm, down_payment_reference: e.target.value })} disabled={Number(convertForm.down_payment || 0) <= 0} />
+
+            <Typography variant="body2"><strong>Remaining / Pending Fee to Schedule:</strong> ₹{remainingFee(Number(convertForm.agreed_fee || 0), Number(convertForm.down_payment || 0)).toFixed(2)}</Typography>
+
+            {schedulePreview.length > 0 && (
+              <Paper variant="outlined" sx={{ p: 1, maxHeight: 200, overflow: 'auto' }}>
+                {schedulePreview.map((row) => (
+                  <Typography key={row.installment_number} variant="caption" sx={{ display: 'block' }}>
+                    #{row.installment_number} · {row.due_date} · ₹{row.amount.toFixed(2)}
+                  </Typography>
+                ))}
+              </Paper>
+            )}
           </Stack>
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setOpenConvert(false)}>Cancel</Button>
-          <Button variant="contained" color="success" onClick={handleConvertLead} startIcon={<CheckCircle />}>
-            Confirm Admission
-          </Button>
+          <Button variant="contained" color="success" onClick={handleConvertLead} startIcon={<CheckCircle />}>Confirm Admission</Button>
         </DialogActions>
       </Dialog>
 
-      <Snackbar
-        open={toast.open}
-        autoHideDuration={4000}
-        onClose={() => setToast({ ...toast, open: false })}
-        anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
-      >
-        <Alert onClose={() => setToast({ ...toast, open: false })} severity={toast.severity} sx={{ width: '100%' }}>
-          {toast.message}
-        </Alert>
+      <Snackbar open={toast.open} autoHideDuration={4000} onClose={() => setToast({ ...toast, open: false })} anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}>
+        <Alert onClose={() => setToast({ ...toast, open: false })} severity={toast.severity} sx={{ width: '100%' }}>{toast.message}</Alert>
       </Snackbar>
     </Box>
   );

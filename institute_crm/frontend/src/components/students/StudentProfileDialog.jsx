@@ -424,6 +424,10 @@ export const StudentProfileDialog = ({ open, row, onClose, onUpdated, batches: b
               agreedFee={profile?.agreed_fee ?? fee.agreed_fee ?? 0}
               canEdit={canEditSchedule}
               onChanged={onUpdated}
+              courseDurationMonths={
+                (courses.find((c) => String(c.id) === String(profile?.course)) || {}).duration_months
+                ?? profile?.ongoing_batch?.duration_months ?? null
+              }
             />
 
             <Divider sx={{ my: 2 }} />

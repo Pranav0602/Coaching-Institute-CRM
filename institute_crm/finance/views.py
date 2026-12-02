@@ -85,6 +85,7 @@ class InstallmentViewSet(viewsets.ModelViewSet):
             self.request.user,
             student_id=self.request.query_params.get('student_id'),
             status=self.request.query_params.get('status'),
+            branch_id=self.request.query_params.get('branch_id'),
         )
 
     # ---- writes: hardened. Prefer the atomic fee-plan endpoints. -----------
@@ -177,11 +178,17 @@ class StudentFeePlanViewSet(viewsets.ReadOnlyModelViewSet):
             actor=request.user,
             student_user=student_user,
             agreed_fee=agreed_fee,
-            installments=list(data['installments']),
+            installments=list(data['installments']) if data.get('installments') is not None else None,
             num_installments=data.get('num_installments'),
             notes=data.get('notes'),
             source=StudentFeePlan.SOURCE_MANUAL,
             replace_existing=data.get('replace_existing', False),
+            installment_duration=data.get('installment_duration'),
+            down_payment=data.get('down_payment') or 0,
+            down_payment_mode=data.get('down_payment_mode') or 'CASH',
+            down_payment_reference=data.get('down_payment_reference'),
+            first_payment_date=data.get('first_payment_date'),
+            duration_months=data.get('duration_months'),
         )
         return Response(StudentFeePlanSerializer(plan).data, status=status.HTTP_201_CREATED)
 
@@ -211,9 +218,14 @@ class StudentFeePlanViewSet(viewsets.ReadOnlyModelViewSet):
             installments=[
                 {**row, 'id': str(row['id']) if row.get('id') else None}
                 for row in data['installments']
-            ],
+            ] if data.get('installments') is not None else None,
             num_installments=data.get('num_installments'),
             notes=data.get('notes'),
+            installment_duration=data.get('installment_duration'),
+            down_payment=data.get('down_payment'),
+            down_payment_mode=data.get('down_payment_mode'),
+            down_payment_reference=data.get('down_payment_reference'),
+            first_payment_date=data.get('first_payment_date'),
         )
         return Response(StudentFeePlanSerializer(plan).data, status=status.HTTP_200_OK)
 
@@ -226,6 +238,7 @@ class PaymentViewSet(viewsets.ModelViewSet):
         return FinanceService.filter_payments(
             self.request.user,
             student_id=self.request.query_params.get('student_id'),
+            branch_id=self.request.query_params.get('branch_id'),
         )
 
     # Raw creation is disabled; use the `record-payment` action so a linked

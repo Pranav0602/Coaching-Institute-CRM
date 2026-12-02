@@ -26,11 +26,19 @@ class ProfileService:
         branch_id: str | None = None,
         branch_ids: list | tuple | str | None = None,
         search: str | None = None,
+        is_active: bool | None = None,
+        admission_status: str | None = None,
     ) -> QuerySet[StudentProfile]:
         qs = StudentProfile.objects.filter(is_deleted=False).order_by('reg_no').select_related(
-            'user', 'user__branch', 'batch', 'batch__course', 'batch__branch'
-        ).prefetch_related('user__enrolments__course', 'user__enrolments__batch__course', 'user__enrolments__batch__branch')
+            'user', 'user__branch', 'user__role', 'course', 'batch', 'batch__course', 'batch__branch'
+        ).prefetch_related(
+            'user__enrolments', 'user__enrolments__course',
+            'user__enrolments__batch__course', 'user__enrolments__batch__branch',
+        )
 
+        # track whether a row-duplicating join is active so `.distinct()` is
+        # applied ONLY when needed.
+        needs_distinct = False
         if batch_id:
             qs = qs.filter(batch_id=batch_id)
         if course_id:
@@ -38,7 +46,8 @@ class ProfileService:
                 Q(course_id=course_id)
                 | Q(batch__course_id=course_id)
                 | Q(user__enrolments__course_id=course_id)
-            ).distinct()
+            )
+            needs_distinct = True
 
         # Optional branch narrowing. Applied *before* role scoping and only ever
         # narrows: a branch-scoped actor cannot widen their reach by passing a
@@ -57,6 +66,11 @@ class ProfileService:
                 | Q(reg_no__icontains=search)
             )
 
+        if is_active is not None:
+            qs = qs.filter(user__is_active=is_active)
+        if admission_status:
+            qs = qs.filter(admission_status=admission_status.strip().upper())
+
         # Scoping based on actor role. Branch-scoped staff fail closed when they have
         # no branch assigned rather than silently seeing every campus. Global
         # (super admin / superuser) callers are unscoped; optional filters above
@@ -67,7 +81,7 @@ class ProfileService:
             return qs.none()
 
         if is_global(actor):
-            return qs.distinct()
+            return qs.distinct() if needs_distinct else qs
 
         role_code = actor.role.code if actor.role else None
         branch_roles = [
@@ -78,14 +92,16 @@ class ProfileService:
             qs = qs.filter(user__branch_id=actor.branch_id) if actor.branch_id else qs.none()
         elif role_code == Role.TEACHER:
             qs = ProfileService._scope_students_for_teacher(qs, actor)
+            needs_distinct = True
         elif role_code == Role.STUDENT:
             qs = qs.filter(user=actor)
         elif role_code == Role.PARENT:
             qs = qs.filter(parent_links__parent__user=actor)
+            needs_distinct = True
         else:
             qs = qs.none()
 
-        return qs.distinct()
+        return qs.distinct() if needs_distinct else qs
 
     @staticmethod
     def _normalise_branch_ids(branch_id, branch_ids) -> list[str]:

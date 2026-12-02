@@ -35,9 +35,18 @@ class InstallmentSerializer(serializers.ModelSerializer):
         read_only_fields = ['paid_amount', 'remaining_amount', 'overdue', 'status']
 
     def _recon(self, obj):
-        from finance.services.finance_service import FinanceService
+        # Cache per student on this serializer instance (many=True shares it),
+        # so a schedule list does not run reconciliation per row.
+        cache = getattr(self, '_recon_cache', None)
+        if cache is None:
+            cache = {}
+            self._recon_cache = cache
+        key = obj.student_id
+        if key not in cache:
+            from finance.services.finance_service import FinanceService
 
-        return FinanceService.student_reconciliation(obj.student)
+            cache[key] = FinanceService.student_reconciliation(obj.student)
+        return cache[key]
 
     def _paid(self, obj) -> str:
         recon = self._recon(obj)
@@ -109,14 +118,27 @@ class InstallmentInputSerializer(serializers.Serializer):
     installment_number = serializers.IntegerField(required=False, min_value=1)
 
 
+INSTALLMENT_DURATIONS = ['MONTHLY', 'ONE_AND_HALF_MONTHS', 'TWO_MONTHS', 'THREE_MONTHS']
+PAYMENT_MODES = ['CASH', 'UPI', 'CARD', 'BANK_TRANSFER']
+
+
 class CreateFeePlanSerializer(serializers.Serializer):
     student_id = serializers.UUIDField()
     agreed_fee = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=0, required=False)
     total_amount = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=0, required=False)
     num_installments = serializers.IntegerField(required=False, min_value=1)
-    installments = InstallmentInputSerializer(many=True)
+    # Explicit dated rows (backwards compatibility); when omitted a duration-driven
+    # schedule is generated automatically.
+    installments = InstallmentInputSerializer(many=True, required=False)
     notes = serializers.CharField(required=False, allow_blank=True)
     replace_existing = serializers.BooleanField(required=False, default=False)
+    # Duration-driven scheduling + down payment.
+    installment_duration = serializers.ChoiceField(choices=INSTALLMENT_DURATIONS, required=False, allow_null=True)
+    down_payment = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=0, required=False, default=0)
+    down_payment_mode = serializers.ChoiceField(choices=PAYMENT_MODES, required=False, default='CASH')
+    down_payment_reference = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    first_payment_date = serializers.DateField(required=False, allow_null=True)
+    duration_months = serializers.IntegerField(required=False, min_value=1)
 
 
 class UpdateInstallmentInputSerializer(serializers.Serializer):
@@ -136,8 +158,14 @@ class UpdateFeePlanSerializer(serializers.Serializer):
     """Coherent whole-schedule update for one already-registered student."""
     student_id = serializers.UUIDField()
     num_installments = serializers.IntegerField(required=False, min_value=1)
-    installments = UpdateInstallmentInputSerializer(many=True, allow_empty=False)
+    # Explicit rows; when omitted a duration-driven schedule is regenerated.
+    installments = UpdateInstallmentInputSerializer(many=True, required=False)
     notes = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    installment_duration = serializers.ChoiceField(choices=INSTALLMENT_DURATIONS, required=False, allow_null=True)
+    down_payment = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=0, required=False, allow_null=True)
+    down_payment_mode = serializers.ChoiceField(choices=PAYMENT_MODES, required=False, allow_null=True)
+    down_payment_reference = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    first_payment_date = serializers.DateField(required=False, allow_null=True)
 
 
 class StudentFeePlanSerializer(serializers.ModelSerializer):
@@ -149,4 +177,5 @@ class StudentFeePlanSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'student', 'student_name', 'total_amount', 'num_installments',
             'fee_structure', 'created_by', 'source', 'notes', 'installments', 'created_at',
+            'installment_duration', 'down_payment',
         ]

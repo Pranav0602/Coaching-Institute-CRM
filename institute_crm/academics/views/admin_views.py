@@ -62,7 +62,12 @@ class CourseViewSet(ServiceBackedViewSet):
     @action(detail=False, methods=["get"], url_path="summary")
     def summary(self, request):
         """Subject, batch and enrolment counts per course, in one aggregate query."""
-        return Response(CourseService.catalogue_summary(request.user))
+        return Response(
+            CourseService.catalogue_summary(
+                request.user,
+                branch_id=request.query_params.get("branch_id"),
+            )
+        )
 
     @action(detail=True, methods=["get"], url_path="syllabus")
     def syllabus(self, request, pk=None):

@@ -1,15 +1,20 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Button, Chip, MenuItem, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TablePagination, TableRow, TextField, Typography, Box } from '@mui/material';
 import { PageHeader, MetricCards } from './PageLayout';
 import { AddRecordModal } from '../components/modals/AddRecordModal';
 import api, { unwrapList } from '../services/api';
 import { useAuth, ROLES } from '../context/AuthContext';
+import { useBranch } from '../context/BranchContext';
 
 const emptyFilters = { name: '', email: '', reg_no: '', course: '', batch: '', branch: '' };
 
 export const UserManagementPage = () => {
   const { user } = useAuth();
-  const isSuperAdmin = user?.role_code === ROLES.SUPER_ADMIN;
+  // Combined filters. Branch scope: Super Admin uses the single top-nav selection
+  // (no per-page branch filter); other roles keep their own handling.
+  const branchCtx = useBranch() || {};
+  const { selectedBranchId, branches: ctxBranches } = branchCtx;
+  const isSuperAdmin = branchCtx.isSuperAdmin ?? false;
   const [users, setUsers] = useState([]);
   const [branches, setBranches] = useState([]);
   const [roles, setRoles] = useState([]);
@@ -20,12 +25,14 @@ export const UserManagementPage = () => {
   const [errorDetail, setErrorDetail] = useState('');
   const [showModal, setShowModal] = useState(false);
 
-  // Combined filters. `branch` kept as `branchFilter` name in params too.
   const [filters, setFilters] = useState(emptyFilters);
   const [page, setPage] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(25);
+  // Monotonic request id: no stale-branch overwrite on rapid switching.
+  const requestSeq = useRef(0);
 
   const fetchData = useCallback(() => {
+    const seq = ++requestSeq.current;
     setLoading(true);
     setError(null);
     setErrorDetail('');
@@ -35,28 +42,40 @@ export const UserManagementPage = () => {
     if (filters.reg_no.trim()) params.reg_no = filters.reg_no.trim();
     if (filters.course) params.course_id = filters.course;
     if (filters.batch) params.batch_id = filters.batch;
-    if (filters.branch) params.branch_id = filters.branch;
+    const branchScope = isSuperAdmin ? selectedBranchId : filters.branch;
+    if (branchScope) params.branch_id = branchScope;
+    // Super admins are always branch-scoped; never fetch/show all branches at once.
+    if (isSuperAdmin && !selectedBranchId) {
+      requestSeq.current += 1;
+      setUsers([]);
+      setLoading(false);
+      return;
+    }
+    const branchParams = branchScope ? { branch_id: branchScope } : {};
     Promise.all([
       api.get('/accounts/users/', { params }),
       api.get('/accounts/branches/').catch(() => ({ data: [] })),
       api.get('/accounts/roles/').catch(() => ({ data: [] })),
-      api.get('/academics/courses/').catch(() => ({ data: [] })),
-      api.get('/academics/batches/').catch(() => ({ data: [] })),
+      api.get('/academics/courses/', { params: branchParams }).catch(() => ({ data: [] })),
+      api.get('/academics/batches/', { params: branchParams }).catch(() => ({ data: [] })),
     ])
       .then(([userRes, branchRes, roleRes, courseRes, batchRes]) => {
+        if (seq !== requestSeq.current) return;
         setUsers(unwrapList(userRes));
-        setBranches(unwrapList(branchRes));
+        const branchList = unwrapList(branchRes);
+        setBranches(branchList.length ? branchList : (ctxBranches || []));
         setRoles(unwrapList(roleRes));
         setCourses(unwrapList(courseRes));
         setBatches(unwrapList(batchRes));
       })
       .catch((err) => {
+        if (seq !== requestSeq.current) return;
         setUsers([]);
         setError(err?.detail || 'Could not load users.');
         setErrorDetail(err?.message || '');
       })
-      .finally(() => setLoading(false));
-  }, [filters]);
+      .finally(() => { if (seq === requestSeq.current) setLoading(false); });
+  }, [filters, isSuperAdmin, selectedBranchId, ctxBranches]);
 
   useEffect(() => { fetchData(); }, [fetchData]);
   useEffect(() => { setPage(0); }, [filters]);
@@ -84,8 +103,9 @@ export const UserManagementPage = () => {
   const hasActiveFilters = Object.values(filters).some((v) => v);
 
   // Batches filtered to the chosen branch/course where applicable.
+  const branchScope = isSuperAdmin ? selectedBranchId : filters.branch;
   const filterBatches = batches.filter((b) =>
-    (!filters.branch || b.branch === filters.branch) && (!filters.course || b.course === filters.course));
+    (!branchScope || b.branch === branchScope) && (!filters.course || b.course === filters.course));
 
   const pagedUsers = users.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage);
 
@@ -108,10 +128,13 @@ export const UserManagementPage = () => {
             <MenuItem value="">All batches</MenuItem>
             {filterBatches.map((b) => <MenuItem key={b.id} value={b.id}>{b.name}</MenuItem>)}
           </TextField>
-          <TextField select size="small" label="Branch" value={filters.branch} onChange={updateFilter('branch')} sx={{ minWidth: 160 }}>
-            <MenuItem value="">All branches</MenuItem>
-            {branches.map((b) => <MenuItem key={b.id} value={b.id}>{b.name}</MenuItem>)}
-          </TextField>
+          {/* Super Admins use the single top-nav branch selection; no per-page branch filter. */}
+          {!isSuperAdmin && (
+            <TextField select size="small" label="Branch" value={filters.branch} onChange={updateFilter('branch')} sx={{ minWidth: 160 }}>
+              <MenuItem value="">All branches</MenuItem>
+              {branches.map((b) => <MenuItem key={b.id} value={b.id}>{b.name}</MenuItem>)}
+            </TextField>
+          )}
           <Button onClick={clearFilters} disabled={!hasActiveFilters}>Clear filters</Button>
         </Stack>
       </Paper>

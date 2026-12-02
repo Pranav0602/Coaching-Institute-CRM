@@ -21,7 +21,12 @@ logger = logging.getLogger('institute_crm.leads')
 class LeadService:
     @staticmethod
     @transaction.atomic
-    def convert_lead_to_student(lead_id, course_id, batch_id, agreed_fee, created_by_user):
+    def convert_lead_to_student(
+        lead_id, course_id, batch_id, agreed_fee, created_by_user,
+        installment_duration=None, down_payment=0, down_payment_mode='CASH',
+        down_payment_reference=None, first_payment_date=None, num_installments=None,
+        installments=None,
+    ):
         """
         Automated Lead Conversion Workflow:
         1. Validates Lead existence and stage.
@@ -103,19 +108,24 @@ class LeadService:
         )
 
         # 7. Fee installment plan. Per-student schedule; not forced through one
-        # global course FeeStructure. ``FeeStructure`` (when present) only
-        # supplies a default installment count; scheduled amounts reconcile
-        # exactly to the agreed fee.
+        # global course FeeStructure. Duration-driven scheduling + optional
+        # down payment; explicit ``installments`` still supported. Scheduled
+        # amounts reconcile exactly to agreed fee - down payment. Any
+        # ``down_payment`` is recorded atomically (Payment + Receipt).
         from finance.services.finance_service import FinanceService
 
         fee_structure = FeeStructure.objects.filter(course=course, is_deleted=False).first()
-        num_inst = (fee_structure.num_installments if fee_structure else 1) or 1
-        amounts = FinanceService.split_total(agreed_fee_decimal, num_inst)
-        today = timezone.now().date()
-        schedule = [
-            {"amount": amounts[i], "due_date": today + timezone.timedelta(days=30 * i)}
-            for i in range(num_inst)
-        ]
+        duration_months = getattr(course, 'duration_months', None)
+        down_payment_decimal = down_payment if isinstance(down_payment, Decimal) else Decimal(str(down_payment or 0))
+        if installments is not None:
+            schedule = installments
+            num_inst = num_installments
+        else:
+            # duration-driven schedule; fall back to FeeStructure default count
+            num_inst = num_installments
+            if num_inst is None and not installment_duration:
+                num_inst = (fee_structure.num_installments if fee_structure else None) or None
+            schedule = None
         FinanceService.create_fee_plan(
             actor=created_by_user,
             student_user=student_user,
@@ -125,6 +135,12 @@ class LeadService:
             fee_structure=fee_structure,
             source=StudentFeePlan.SOURCE_LEAD_CONVERSION,
             check_permissions=False,
+            installment_duration=installment_duration,
+            down_payment=down_payment_decimal,
+            down_payment_mode=down_payment_mode or 'CASH',
+            down_payment_reference=down_payment_reference,
+            first_payment_date=first_payment_date,
+            duration_months=duration_months,
         )
 
         # 8. Dispatch Welcome Email via AWS SESDownload Qwen

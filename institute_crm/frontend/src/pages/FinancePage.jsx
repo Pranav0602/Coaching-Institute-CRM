@@ -1,7 +1,8 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { SimplePage } from './PageLayout';
 import api, { unwrapList } from '../services/api';
 import { useAuth, ROLES } from '../context/AuthContext';
+import { useBranch } from '../context/BranchContext';
 import { Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, TextField, Typography } from '@mui/material';
 
 const fmtMoney = (value) =>
@@ -16,6 +17,7 @@ export const FinancePage = () => {
   const { user } = useAuth();
   const canWrite = FINANCE_WRITERS.includes(user?.role_code);
   const [payments, setPayments] = useState([]);
+  const [students, setStudents] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [errorDetail, setErrorDetail] = useState('');
@@ -33,24 +35,43 @@ export const FinancePage = () => {
   const [editError, setEditError] = useState(null);
   const [editSaving, setEditSaving] = useState(false);
 
+  // Branch scope comes solely from the top-nav selection; no per-section branch filter.
+  const { selectedBranchId, isSuperAdmin } = useBranch() || {};
+  // Monotonic request id: no stale-branch overwrite on rapid switching.
+  const requestSeq = useRef(0);
+
   const fetchPayments = useCallback(() => {
+    // Super admins are always branch-scoped; never fetch/show all branches at once.
+    if (isSuperAdmin && !selectedBranchId) { requestSeq.current += 1; setPayments([]); setLoading(false); return; }
+    const seq = ++requestSeq.current;
     setLoading(true);
     setError(null);
     setErrorDetail('');
     api
-      .get('/finance/payments/')
-      .then((res) => setPayments(unwrapList(res)))
+      .get('/finance/payments/', { params: selectedBranchId ? { branch_id: selectedBranchId } : {} })
+      .then((res) => { if (seq !== requestSeq.current) return; setPayments(unwrapList(res)); })
       .catch((err) => {
+        if (seq !== requestSeq.current) return;
         setPayments([]);
         setError(err?.detail || 'Could not load payments.');
         setErrorDetail(err?.message || '');
       })
-      .finally(() => setLoading(false));
-  }, []);
+      .finally(() => { if (seq === requestSeq.current) setLoading(false); });
+  }, [selectedBranchId, isSuperAdmin]);
 
+  useEffect(() => { fetchPayments(); }, [fetchPayments]);
+
+  // branch-scoped student selector for Record Payment
   useEffect(() => {
-    fetchPayments();
-  }, [fetchPayments]);
+    if (!recordOpen) return;
+    let cancelled = false;
+    const params = { page: 1, page_size: 200, is_active: true };
+    if (selectedBranchId) params.branch_id = selectedBranchId;
+    api.get('/profiles/students/', { params })
+      .then((res) => { if (!cancelled) setStudents(unwrapList(res)); })
+      .catch(() => { if (!cancelled) setStudents([]); });
+    return () => { cancelled = true; };
+  }, [recordOpen, selectedBranchId]);
 
   const handleRecord = async () => {
     setRecordSaving(true);
@@ -92,9 +113,7 @@ export const FinancePage = () => {
 
   const now = new Date();
   const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
-  const collectedThisMonth = payments
-    .filter((p) => p.payment_date && new Date(p.payment_date) >= monthStart)
-    .reduce((sum, p) => sum + Number(p.amount || 0), 0);
+  const collectedThisMonth = payments.filter((p) => p.payment_date && new Date(p.payment_date) >= monthStart).reduce((sum, p) => sum + Number(p.amount || 0), 0);
   const totalCollected = payments.reduce((sum, p) => sum + Number(p.amount || 0), 0);
 
   const metrics = [
@@ -135,7 +154,7 @@ export const FinancePage = () => {
       />
       {canWrite && (
         <Box sx={{ px: 2, pb: 2 }}>
-          <Button variant="contained" onClick={() => { setRecordOpen(true); setRecordError(null); }}>Record payment</Button>
+          <Button variant="contained" onClick={() => { setRecordOpen(true); setRecordError(null); setRecordForm({ student_id: '', installment_id: '', amount: '', payment_mode: 'UPI', reference_number: '' }); }}>Record payment</Button>
         </Box>
       )}
 
@@ -143,7 +162,22 @@ export const FinancePage = () => {
         <DialogTitle>Record payment</DialogTitle>
         <DialogContent>
           {recordError && <Typography color="error" sx={{ mb: 1 }}>{recordError}</Typography>}
-          <TextField label="Student ID" fullWidth sx={{ mt: 1, mb: 1 }} value={recordForm.student_id} onChange={(e) => setRecordForm({ ...recordForm, student_id: e.target.value })} />
+          {/* branch-scoped student selector (no raw Student ID input) */}
+          <TextField
+            select
+            label="Student"
+            fullWidth
+            sx={{ mt: 1, mb: 1 }}
+            value={recordForm.student_id}
+            onChange={(e) => setRecordForm({ ...recordForm, student_id: e.target.value })}
+          >
+            <MenuItem value="">— Select student —</MenuItem>
+            {students.map((s) => {
+              const id = s.user || s.user_detail?.id || s.user_detail?.user;
+              const name = s.student_name || s.user_detail?.full_name || s.user_detail?.username || s.reg_no;
+              return <MenuItem key={id || s.reg_no} value={id}>{name}{s.reg_no ? ` (${s.reg_no})` : ''}</MenuItem>;
+            })}
+          </TextField>
           <TextField label="Installment ID (optional)" fullWidth sx={{ mb: 1 }} value={recordForm.installment_id} onChange={(e) => setRecordForm({ ...recordForm, installment_id: e.target.value })} />
           <TextField label="Amount (₹)" type="number" fullWidth sx={{ mb: 1 }} value={recordForm.amount} onChange={(e) => setRecordForm({ ...recordForm, amount: e.target.value })} inputProps={{ min: 0.01, step: '0.01' }} />
           <TextField select label="Mode" fullWidth sx={{ mb: 1 }} value={recordForm.payment_mode} onChange={(e) => setRecordForm({ ...recordForm, payment_mode: e.target.value })}>

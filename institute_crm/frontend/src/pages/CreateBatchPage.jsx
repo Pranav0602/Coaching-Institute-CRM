@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import { Alert, Box, Button, Card, Grid, MenuItem, TextField } from '@mui/material';
 import { PageHeader } from './PageLayout';
 import api from '../services/api';
 import { useAuth, ROLES } from '../context/AuthContext';
+import { useBranch } from '../context/BranchContext';
 
 export const CreateBatchPage = () => {
   const { activeRole, user } = useAuth();
@@ -11,6 +12,8 @@ export const CreateBatchPage = () => {
   const role = activeRole || user?.role_code;
   const isAdmin = [ROLES.SUPER_ADMIN, ROLES.BRANCH_ADMIN].includes(role);
   const canAssignTeachers = isAdmin;
+  // Branch scope comes solely from the top-nav selection; no per-section branch filter.
+  const { selectedBranchId, isSuperAdmin } = useBranch() || {};
 
   const [courses, setCourses] = useState([]);
   const [teachers, setTeachers] = useState([]);
@@ -18,16 +21,20 @@ export const CreateBatchPage = () => {
   const [notice, setNotice] = useState(null);
   const [saving, setSaving] = useState(false);
 
+  const requestSeq = useRef(0);
   useEffect(() => {
-    api.get('/academics/courses/')
+    const seq = ++requestSeq.current;
+    api.get('/academics/courses/', { params: selectedBranchId ? { branch_id: selectedBranchId } : {} })
       .then((response) => {
+        if (seq !== requestSeq.current) return;
         const list = response.data?.results || response.data?.data || response.data || [];
         setCourses(Array.isArray(list) ? list : (list.results || []));
       })
-      .catch(() => setNotice({ severity: 'error', text: 'Unable to load courses. Please refresh and try again.' }));
+      .catch(() => { if (seq === requestSeq.current) setNotice({ severity: 'error', text: 'Unable to load courses. Please refresh and try again.' }); });
     if (canAssignTeachers) {
-      api.get('/accounts/users/?role=TEACHER')
+      api.get('/accounts/users/', { params: { role: 'TEACHER', ...(selectedBranchId ? { branch_id: selectedBranchId } : {}) } })
         .then((response) => {
+          if (seq !== requestSeq.current) return;
           const d = response.data ?? response;
           const list = Array.isArray(d) ? d : (d.results || d.data || []);
           setTeachers(Array.isArray(list) ? list : []);
@@ -35,7 +42,7 @@ export const CreateBatchPage = () => {
         .catch(() => {});
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canAssignTeachers]);
+  }, [canAssignTeachers, selectedBranchId, isSuperAdmin]);
 
   const update = (field) => (event) => setForm((current) => ({ ...current, [field]: event.target.value }));
 
@@ -44,7 +51,7 @@ export const CreateBatchPage = () => {
     setSaving(true);
     setNotice(null);
     try {
-      const payload = { ...form, max_capacity: Number(form.max_capacity) };
+      const payload = { ...form, max_capacity: Number(form.max_capacity) }; if (isSuperAdmin && selectedBranchId) payload.branch = selectedBranchId;
       // Receptionists cannot assign teachers; never send teacher ids.
       if (!canAssignTeachers) delete payload.teacher_ids;
       await api.post('/academics/batches/', payload);

@@ -1,6 +1,7 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { SimplePage } from './PageLayout';
 import { AddRecordModal } from '../components/modals/AddRecordModal';
+import { useBranch } from '../context/BranchContext';
 import api, { unwrapList } from '../services/api';
 
 const SOURCE_OPTIONS = ['WEBSITE', 'WALK_IN', 'REFERRAL', 'SOCIAL_MEDIA', 'CAMPAIGN'];
@@ -14,27 +15,41 @@ export const LeadManagementPage = () => {
   const [errorDetail, setErrorDetail] = useState('');
   const [showModal, setShowModal] = useState(false);
 
+  // Branch scope comes solely from the top-nav selection; no per-section branch filter.
+  const branchCtx = useBranch() || {};
+  const { selectedBranchId, isSuperAdmin, branches: ctxBranches } = branchCtx;
+  // Monotonic request id: no stale-branch overwrite on rapid switching.
+  const requestSeq = useRef(0);
+
   const fetchLeads = useCallback(() => {
+    const seq = ++requestSeq.current;
+    // Super admins are always branch-scoped; never fetch/show all branches at once.
+    if (isSuperAdmin && !selectedBranchId) { setLeads([]); setLoading(false); return; }
     setLoading(true);
     setError(null);
     setErrorDetail('');
+    const leadParams = selectedBranchId ? { branch_id: selectedBranchId } : {};
+    const courseParams = selectedBranchId ? { branch_id: selectedBranchId } : {};
     Promise.all([
-      api.get('/crm/leads/'),
+      api.get('/crm/leads/', { params: leadParams }),
       api.get('/accounts/branches/').catch(() => ({ data: [] })),
-      api.get('/academics/courses/').catch(() => ({ data: [] })),
+      api.get('/academics/courses/', { params: courseParams }).catch(() => ({ data: [] })),
     ])
       .then(([leadRes, branchRes, courseRes]) => {
+        if (seq !== requestSeq.current) return;
         setLeads(unwrapList(leadRes));
-        setBranches(unwrapList(branchRes));
+        const branchList = unwrapList(branchRes);
+        setBranches(branchList.length ? branchList : (ctxBranches || []));
         setCourses(unwrapList(courseRes));
       })
       .catch((err) => {
+        if (seq !== requestSeq.current) return;
         setLeads([]);
         setError(err?.detail || 'Could not load leads.');
         setErrorDetail(err?.message || '');
       })
-      .finally(() => setLoading(false));
-  }, []);
+      .finally(() => { if (seq === requestSeq.current) setLoading(false); });
+  }, [selectedBranchId, isSuperAdmin, ctxBranches]);
 
   useEffect(() => {
     fetchLeads();

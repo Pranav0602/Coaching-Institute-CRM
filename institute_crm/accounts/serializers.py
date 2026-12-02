@@ -150,14 +150,29 @@ class StudentCreateSerializer(serializers.Serializer):
     fee_notes = serializers.CharField(required=False, allow_blank=True)
 
     # ---- installment plan (atomic with admission) -------------------------
-    # Choose the number of installments and set a due date + amount for each.
-    # Supports a single-payment plan (num_installments=1) and custom counts.
-    # Scheduled amounts must reconcile exactly to `agreed_fee`. When omitted,
-    # no schedule is created and the student's billed fee remains `agreed_fee`.
+    # Duration-driven scheduling + down payment. Explicit `installments` rows
+    # (due date + amount) are still supported for backwards compatibility;
+    # scheduled amounts must reconcile exactly to `agreed_fee - down_payment`.
+    # When no schedule is requested, no plan is created and the billed fee
+    # remains `agreed_fee`.
     num_installments = serializers.IntegerField(required=False, min_value=1)
     installments = serializers.ListField(
         child=serializers.DictField(), required=False, allow_empty=False,
     )
+    # Payment duration / interval: MONTHLY, ONE_AND_HALF_MONTHS, TWO_MONTHS,
+    # THREE_MONTHS. Subsequent due dates = first payment date + k * interval.
+    installment_duration = serializers.ChoiceField(
+        choices=['MONTHLY', 'ONE_AND_HALF_MONTHS', 'TWO_MONTHS', 'THREE_MONTHS'],
+        required=False, allow_null=True,
+    )
+    # Upfront payment recorded atomically (Payment + Receipt); 0 <= d <= agreed_fee.
+    down_payment = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=0, required=False, default=0)
+    down_payment_mode = serializers.ChoiceField(
+        choices=['CASH', 'UPI', 'CARD', 'BANK_TRANSFER'], required=False, default='CASH',
+    )
+    down_payment_reference = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    # Anchor for the schedule: first payment / down-payment date (default today).
+    first_payment_date = serializers.DateField(required=False, allow_null=True)
 
     def validate_email(self, value: str) -> str:
         if User.objects.filter(email__iexact=value, is_deleted=False).exists():

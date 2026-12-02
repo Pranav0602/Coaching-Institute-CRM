@@ -20,8 +20,10 @@ Derived-value contract (nothing cached on the student profile)
 """
 from __future__ import annotations
 
+import calendar
 import uuid
 import logging
+from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
 from django.db import transaction
@@ -43,6 +45,48 @@ FEE_STATUS_PAID = 'PAID'
 FEE_STATUS_PENDING = 'PENDING'
 FEE_STATUS_PARTIALLY_PAID = 'PARTIALLY_PAID'
 FEE_STATUS_OVERDUE = 'OVERDUE'
+
+# --------------------------------------------------------------- installment duration
+#: Payment-duration intervals. A single deterministic rule is applied identically
+#: on the backend and the web frontend. Subsequent installments are due at
+#: ``anchor_date + k * interval`` for k = 1, 2, ... after the first payment /
+#: down-payment date (``anchor_date``).
+DURATION_MONTHLY = 'MONTHLY'
+DURATION_ONE_AND_HALF_MONTHS = 'ONE_AND_HALF_MONTHS'
+DURATION_TWO_MONTHS = 'TWO_MONTHS'
+DURATION_THREE_MONTHS = 'THREE_MONTHS'
+
+INSTALLMENT_DURATIONS = (
+    DURATION_MONTHLY,
+    DURATION_ONE_AND_HALF_MONTHS,
+    DURATION_TWO_MONTHS,
+    DURATION_THREE_MONTHS,
+)
+
+INSTALLMENT_DURATION_LABELS = {
+    DURATION_MONTHLY: 'Monthly',
+    DURATION_ONE_AND_HALF_MONTHS: '1.5 Months',
+    DURATION_TWO_MONTHS: '2 Months',
+    DURATION_THREE_MONTHS: '3 Months',
+}
+
+#: Interval length in months for tenure math (1.5-month cadence = 45 days).
+DURATION_INTERVAL_MONTHS = {
+    DURATION_MONTHLY: Decimal('1'),
+    DURATION_ONE_AND_HALF_MONTHS: Decimal('1.5'),
+    DURATION_TWO_MONTHS: Decimal('2'),
+    DURATION_THREE_MONTHS: Decimal('3'),
+}
+
+#: 1.5-month cadence is deterministic: exactly 45 days per step (no month-end
+#: ambiguity), applied identically on backend and frontend.
+ONE_AND_HALF_MONTH_DAYS = 45
+
+#: Payment modes accepted for down payments (mirrors ``Payment.MODE_CHOICES``).
+DOWN_PAYMENT_MODES = ('CASH', 'UPI', 'CARD', 'BANK_TRANSFER')
+
+#: Default installment count when no course duration / tenure is known.
+DEFAULT_INSTALLMENT_COUNT = 1
 
 #: Roles allowed to write financial data (payments, installment plans, ...).
 #: Enforced on the API; branch isolation is applied in addition.
@@ -69,6 +113,68 @@ def _decimal_places(value: Decimal) -> int:
     if isinstance(exponent, int) and exponent < 0:
         return -exponent
     return 0
+
+
+def add_months_clamped(anchor: date, months: int) -> date:
+    """Calendar-safe month addition with month-end clamping (stdlib only).
+
+    Jan 31 + 1 month -> Feb 28/29; Mar 31 + 1 month -> Apr 30; the anchor day
+    is preserved when the target month is long enough. ``months`` may be 0 or
+    negative. Equivalent to ``calendar.monthrange`` clamping on the *anchor*
+    day (never iterative stepping).
+    """
+    total = (anchor.year * 12 + (anchor.month - 1)) + int(months)
+    year, month0 = divmod(total, 12)
+    month = month0 + 1
+    day = min(anchor.day, calendar.monthrange(year, month)[1])
+    return date(year, month, day)
+
+
+def add_interval(anchor: date, duration: str | None, k: int = 1) -> date:
+    """``anchor + k * duration_interval`` for a known duration.
+
+    ``ONE_AND_HALF_MONTHS`` is deterministic: exactly ``45 * k`` days.
+    Monthly / 2-month / 3-month use :func:`add_months_clamped`. Unknown /
+    ``None`` duration falls back to monthly. ``k = 1, 2, ...`` for subsequent
+    installments after the first payment / down-payment date.
+    """
+    if anchor is None:
+        raise ValueError('anchor date is required')
+    k = int(k)
+    if duration == DURATION_ONE_AND_HALF_MONTHS:
+        return anchor + timedelta(days=ONE_AND_HALF_MONTH_DAYS * k)
+    months = DURATION_INTERVAL_MONTHS.get(duration, Decimal('1'))
+    # months is a whole number for MONTHLY/TWO_MONTHS/THREE_MONTHS here.
+    return add_months_clamped(anchor, int(months) * k)
+
+
+def duration_interval_months(duration: str | None) -> Decimal:
+    """Interval length in months for tenure math; unknown -> monthly."""
+    return DURATION_INTERVAL_MONTHS.get(duration or DURATION_MONTHLY, Decimal('1'))
+
+
+def num_installments_for_duration(
+    duration_months, duration: str | None, *, fallback: int = DEFAULT_INSTALLMENT_COUNT,
+) -> int:
+    """Number of remaining installments = duration_months / interval.
+
+    ``duration_months`` (course tenure) divided by the duration interval,
+    rounded UP to a whole installment, at least 1. When no course tenure is
+    known, ``fallback`` (adjustable tenure / installment count) is used.
+    """
+    interval = duration_interval_months(duration)
+    try:
+        months = Decimal(str(duration_months))
+    except (InvalidOperation, ValueError, TypeError):
+        months = ZERO
+    if months <= ZERO or interval <= ZERO:
+        try:
+            return max(1, int(fallback))
+        except (TypeError, ValueError):
+            return DEFAULT_INSTALLMENT_COUNT
+    # ceil(months / interval)
+    quotient = (months / interval).to_integral_value(rounding='ROUND_CEILING')
+    return max(1, int(quotient))
 
 
 def compute_legacy_snapshot(
@@ -144,6 +250,7 @@ class FinanceService:
         *,
         student_id: str | None = None,
         status: str | None = None,
+        branch_id: str | None = None,
     ) -> QuerySet[Installment]:
         qs = Installment.objects.filter(is_deleted=False).select_related(
             'student', 'student__branch', 'fee_structure', 'fee_structure__course', 'fee_plan'
@@ -153,6 +260,9 @@ class FinanceService:
             qs = qs.filter(student_id=student_id)
         if status:
             qs = qs.filter(status=status)
+        # Optional narrow-only branch filter (SuperAdmin branch scoping); applied
+        # on top of the unconditional scope below so it can never widen reach.
+        requested_branch_id = branch_id
 
         # Unconditional branch scoping (fails closed); can only narrow.
         from institute_crm.scoping import is_global
@@ -178,6 +288,9 @@ class FinanceService:
                 )
                 qs = qs.filter(student_id__in=visible_ids)
 
+        if requested_branch_id:
+            qs = qs.filter(student__branch_id=requested_branch_id)
+
         return qs.order_by('due_date', 'installment_number')
 
     @staticmethod
@@ -185,6 +298,7 @@ class FinanceService:
         actor: User,
         *,
         student_id: str | None = None,
+        branch_id: str | None = None,
     ) -> QuerySet[Payment]:
         qs = Payment.objects.filter(is_deleted=False).select_related(
             'student', 'installment', 'receipt', 'recorded_by', 'amount_updated_by'
@@ -192,6 +306,8 @@ class FinanceService:
 
         if student_id:
             qs = qs.filter(student_id=student_id)
+        # Optional narrow-only branch filter, applied on top of scope below.
+        requested_branch_id = branch_id
 
         from institute_crm.scoping import is_global
 
@@ -204,10 +320,13 @@ class FinanceService:
             elif role_code == Role.PARENT:
                 qs = qs.filter(student__student_profile__parent_links__parent__user=actor)
             else:
-                branch_id = getattr(actor, 'branch_id', None)
-                if not branch_id:
+                own_branch_id = getattr(actor, 'branch_id', None)
+                if not own_branch_id:
                     return qs.none()
-                qs = qs.filter(student__branch_id=branch_id)
+                qs = qs.filter(student__branch_id=own_branch_id)
+
+        if requested_branch_id:
+            qs = qs.filter(student__branch_id=requested_branch_id)
 
         return qs.order_by('-payment_date')
 
@@ -254,9 +373,20 @@ class FinanceService:
         )
         total_paid = Decimal(str(payments_total)) - Decimal(str(refunds_total))
 
+        # Plan-level down payment: scheduled installments already total
+        # agreed_fee - down_payment, and the down payment itself is a recorded
+        # (unlinked) Payment. Exclude it from the FIFO pool so it is counted
+        # once in total_paid but never re-applied to a scheduled installment.
+        plans = list(
+            StudentFeePlan.objects.filter(student=student_user, is_deleted=False)
+            .values('total_amount', 'down_payment')
+        )
+        plan_total = sum((_money(p['total_amount']) for p in plans), ZERO)
+        plan_down_payment = sum((_money(p['down_payment']) for p in plans), ZERO)
+
         linked_paid = {i.pk: FinanceService.installment_paid_amount(i) for i in installments}
         sum_linked = sum(linked_paid.values(), ZERO)
-        unlinked_pool = total_paid - sum_linked
+        unlinked_pool = total_paid - sum_linked - plan_down_payment
         if unlinked_pool < ZERO:
             unlinked_pool = ZERO
 
@@ -273,13 +403,12 @@ class FinanceService:
 
         scheduled_total = sum((i.amount or ZERO for i in installments), ZERO)
         if scheduled_total > ZERO:
-            billed_total = scheduled_total
+            # Scheduled installments + recorded down payment reconcile to the
+            # billed total (StudentFeePlan.total_amount / agreed_fee).
+            billed_total = scheduled_total + plan_down_payment
+        elif plan_total > ZERO:
+            billed_total = plan_total
         else:
-            plan_total = (
-                StudentFeePlan.objects.filter(student=student_user, is_deleted=False)
-                .aggregate(total=Sum('total_amount'))['total'] or ZERO
-            )
-            plan_total = Decimal(str(plan_total))
             agreed = _money(getattr(getattr(student_user, 'student_profile', None), 'agreed_fee', 0))
             billed_total = plan_total if plan_total > ZERO else agreed
         pending_balance = max(billed_total - total_paid, ZERO)
@@ -338,6 +467,175 @@ class FinanceService:
                 installment.save(update_fields=['status'])
 
     # ------------------------------------------------------------- fee summary
+    @staticmethod
+    def bulk_student_fee_summaries(student_user_ids) -> dict[str, dict[str, Any]]:
+        """Batch/bulk fee summaries for many students in O(1) constant queries.
+
+        Fetches ``Installment``, ``Payment``, ``Refund`` and ``StudentFeePlan``
+        rows/aggregates for all student IDs on a page in 4-5 grouped queries
+        total (``values(...).annotate(Sum('amount'))`` + Python-side FIFO
+        reconciliation identical to :meth:`student_reconciliation`), keyed by
+        ``str(student_user_id)``. Never runs per-student reconciliation.
+        Returns the same summary shape as :meth:`student_fee_summary`.
+        """
+        ids = [str(i) for i in (student_user_ids or [])]
+        if not ids:
+            return {}
+
+        # Payments grouped by (student, installment) + per-student totals.
+        pay_rows = list(
+            Payment.objects.filter(student_id__in=ids, is_deleted=False)
+            .values('student_id', 'installment_id').annotate(total=Sum('amount'))
+        )
+        refund_rows = list(
+            Refund.objects.filter(student_id__in=ids, is_deleted=False, status='APPROVED')
+            .values('student_id', 'installment_id').annotate(total=Sum('amount'))
+        )
+        # one query for all installments
+        inst_rows = list(
+            Installment.objects.filter(student_id__in=ids, is_deleted=False)
+            .order_by('due_date', 'installment_number').values(
+                'id', 'student_id', 'amount', 'due_date', 'installment_number',
+            )
+        )
+        # one query for all plans
+        plan_rows = list(
+            StudentFeePlan.objects.filter(student_id__in=ids, is_deleted=False)
+            .values('student_id', 'total_amount', 'down_payment')
+        )
+        # one query for profile agreed_fee / fee_notes fallback
+        profile_rows = {}
+        try:
+            from users_profiles.models import StudentProfile
+
+            profile_rows = {
+                str(r['user_id']): r
+                for r in StudentProfile.objects.filter(user_id__in=ids, is_deleted=False)
+                .values('user_id', 'agreed_fee', 'fee_notes')
+            }
+        except Exception:
+            profile_rows = {}
+
+        # per-student totals
+        payments_total: dict[str, Decimal] = {i: ZERO for i in ids}
+        linked_paid: dict[str, dict[str, Decimal]] = {i: {} for i in ids}
+        for r in pay_rows:
+            sid = str(r['student_id'])
+            amt = _money(r['total'])
+            payments_total[sid] = payments_total.get(sid, ZERO) + amt
+            key = str(r['installment_id']) if r['installment_id'] else None
+            if key is not None:
+                linked_paid.setdefault(sid, {})[key] = linked_paid.setdefault(sid, {}).get(key, ZERO) + amt
+
+        refunds_total: dict[str, Decimal] = {i: ZERO for i in ids}
+        linked_refunds: dict[str, dict[str, Decimal]] = {i: {} for i in ids}
+        for r in refund_rows:
+            sid = str(r['student_id'])
+            amt = _money(r['total'])
+            refunds_total[sid] = refunds_total.get(sid, ZERO) + amt
+            key = str(r['installment_id']) if r['installment_id'] else None
+            if key is not None:
+                linked_refunds.setdefault(sid, {})[key] = linked_refunds.setdefault(sid, {}).get(key, ZERO) + amt
+
+        # group installments per student (already ordered by due_date, number)
+        installments_by_student: dict[str, list] = {i: [] for i in ids}
+        for r in inst_rows:
+            sid = str(r['student_id'])
+            installments_by_student.setdefault(sid, []).append(r)
+
+        plans_by_student: dict[str, list] = {i: [] for i in ids}
+        for r in plan_rows:
+            plans_by_student.setdefault(str(r['student_id']), []).append(r)
+
+        today = timezone.now().date()
+        out: dict[str, dict[str, Any]] = {}
+
+        def money(value: Decimal) -> str:
+            return str(value.quantize(CENT))
+
+        for sid in ids:
+            installments = installments_by_student.get(sid, [])
+            payments = payments_total.get(sid, ZERO)
+            refunds = refunds_total.get(sid, ZERO)
+            total_paid = payments - refunds
+
+            # per-installment linked paid = linked payments - linked approved refunds
+            allocated: dict[str, Decimal] = {}
+            remaining: dict[str, Decimal] = {}
+            sum_linked = ZERO
+            for i in installments:
+                key = str(i['id'])
+                lp = linked_paid.get(sid, {}).get(key, ZERO) - linked_refunds.get(sid, {}).get(key, ZERO)
+                allocated[key] = lp
+                remaining[key] = max(_money(i['amount']) - lp, ZERO)
+                sum_linked += lp
+
+            plans = plans_by_student.get(sid, [])
+            plan_total = sum((_money(p['total_amount']) for p in plans), ZERO)
+            plan_down_payment = sum((_money(p['down_payment']) for p in plans), ZERO)
+
+            # exclude plan-level down payment from FIFO pool (counted once in total_paid)
+            unlinked_pool = total_paid - sum_linked - plan_down_payment
+            if unlinked_pool < ZERO:
+                unlinked_pool = ZERO
+            for i in installments:
+                if unlinked_pool <= ZERO:
+                    break
+                key = str(i['id'])
+                take = min(remaining[key], unlinked_pool)
+                if take > ZERO:
+                    allocated[key] += take
+                    remaining[key] -= take
+                    unlinked_pool -= take
+
+            scheduled_total = sum((_money(i['amount']) for i in installments), ZERO)
+            if scheduled_total > ZERO:
+                billed_total = scheduled_total + plan_down_payment
+            elif plan_total > ZERO:
+                billed_total = plan_total
+            else:
+                agreed = _money((profile_rows.get(sid) or {}).get('agreed_fee', 0))
+                billed_total = agreed
+            pending_balance = max(billed_total - total_paid, ZERO)
+
+            open_installments = [i for i in installments if remaining[str(i['id'])] > ZERO]
+            next_due_date = None
+            if pending_balance > ZERO and open_installments:
+                next_due_date = min(
+                    (i['due_date'] for i in open_installments if i['due_date']), default=None,
+                )
+
+            overdue = any(
+                i['due_date'] and i['due_date'] < today for i in open_installments
+            ) and pending_balance > ZERO
+
+            if pending_balance <= ZERO:
+                fee_status = FEE_STATUS_PAID
+            elif overdue:
+                fee_status = FEE_STATUS_OVERDUE
+            elif total_paid > ZERO:
+                fee_status = FEE_STATUS_PARTIALLY_PAID
+            else:
+                fee_status = FEE_STATUS_PENDING
+
+            agreed_fee = _money((profile_rows.get(sid) or {}).get('agreed_fee', 0))
+            total_paid_q = total_paid.quantize(CENT)
+            out[sid] = {
+                'currency': 'INR',
+                'agreed_fee': money(agreed_fee),
+                'billed_total': money(billed_total),
+                'scheduled_total': money(scheduled_total),
+                'total_paid': money(total_paid_q),
+                'fees_paid': money(total_paid_q),
+                'pending_balance': money(pending_balance),
+                'outstanding_balance': money(pending_balance),
+                'fee_notes': (profile_rows.get(sid) or {}).get('fee_notes') or None,
+                'next_due_date': next_due_date.isoformat() if hasattr(next_due_date, 'isoformat') else next_due_date,
+                'next_due': next_due_date.isoformat() if hasattr(next_due_date, 'isoformat') else next_due_date,
+                'fee_status': fee_status,
+            }
+        return out
+
     @staticmethod
     def student_fee_summary(student_user: User) -> dict[str, Any]:
         """Computed fee summary for one student. Read-only; nothing is persisted.
@@ -402,6 +700,7 @@ class FinanceService:
         installment_id: str | None = None,
         recorded_by: User | None = None,
         actor: User | None = None,
+        enforce_permissions: bool = True,
     ) -> tuple[Payment, Receipt]:
         """Record a payment + linked receipt atomically. Supports partial payments.
 
@@ -411,9 +710,13 @@ class FinanceService:
         user. ``select_for_update`` locks the installment + student rows so
         concurrent edits or collections cannot corrupt balances. A receipt row
         never counts money twice.
+
+        ``enforce_permissions=False`` is for internal calls (e.g. atomic
+        down-payment recording inside :meth:`create_fee_plan`, which has
+        already authorized the actor); the actor is still recorded for audit.
         """
         acting = actor or recorded_by
-        if acting is not None:
+        if acting is not None and enforce_permissions:
             FinanceService.assert_finance_writer(acting)
             FinanceService.assert_student_in_scope(acting, student_user)
 
@@ -595,11 +898,19 @@ class FinanceService:
         if total < ZERO:
             raise ValidationFailed('Agreed fee must be non-negative.', field_errors={'agreed_fee': ['Enter zero or more.']})
 
-        if not isinstance(installments, list) or len(installments) < 1:
+        if not isinstance(installments, list):
             raise ValidationFailed(
                 'At least one installment is required.',
                 field_errors={'installments': ['Choose at least one installment.']},
             )
+        # A zero-total schedule (e.g. full upfront down payment) may have no rows.
+        if len(installments) < 1 and total.quantize(CENT) != ZERO:
+            raise ValidationFailed(
+                'At least one installment is required.',
+                field_errors={'installments': ['Choose at least one installment.']},
+            )
+        if len(installments) < 1:
+            return []
         count = len(installments)
         if num_installments is not None:
             try:
@@ -693,29 +1004,86 @@ class FinanceService:
         actor: User | None,
         student_user: User,
         agreed_fee,
-        installments: list[dict],
+        installments: list[dict] | None = None,
         num_installments: int | None = None,
         notes: str | None = None,
         source: str = StudentFeePlan.SOURCE_ADMISSION,
         replace_existing: bool = False,
         fee_structure: 'FeeStructure | None' = None,
         check_permissions: bool = True,
+        installment_duration: str | None = None,
+        down_payment=ZERO,
+        down_payment_mode: str = 'CASH',
+        down_payment_reference: str | None = None,
+        first_payment_date=None,
+        duration_months=None,
     ) -> StudentFeePlan:
         """Create a per-student fee plan + dated installments atomically.
 
         If ``replace_existing`` is set, any existing *unpaid* schedule for the
         student is superseded (soft-deleted) first; payments, refunds, receipts
         and paid history are never touched. Scheduled amounts reconcile exactly
-        to ``agreed_fee``. Role + branch permissions enforced when ``actor`` is
-        a request user.
+        to ``agreed_fee - down_payment`` (i.e. scheduled installments +
+        ``down_payment`` == ``total_amount`` == ``agreed_fee``). Role + branch
+        permissions enforced when ``actor`` is a request user.
+
+        ``installments`` may be given explicitly (backwards compatibility); when
+        omitted, a duration-driven schedule is generated (see
+        :meth:`generate_installment_schedule`). ``installment_duration``
+        (MONTHLY / ONE_AND_HALF_MONTHS / TWO_MONTHS / THREE_MONTHS),
+        ``first_payment_date`` and ``num_installments`` control it.
+
+        ``down_payment`` (0 <= down_payment <= agreed_fee): when > 0, recorded
+        atomically inside this transaction via :meth:`record_payment` (a
+        ``Payment`` + ``Receipt`` are created; ``total_paid`` includes it;
+        ``pending_balance`` immediately deducts it without double-counting).
+        ``down_payment_mode`` + ``down_payment_reference`` annotate that
+        payment; ``down_payment_mode`` must be a valid payment mode.
         """
+        from institute_crm.exceptions import ValidationFailed
+
         if actor is not None and check_permissions:
             FinanceService.assert_finance_writer(actor)
             FinanceService.assert_student_in_scope(actor, student_user)
 
-        normalized = FinanceService.validate_installment_schedule(
-            agreed_fee=agreed_fee, installments=installments, num_installments=num_installments,
-        )
+        agreed = _money(agreed_fee)
+        down = _money(down_payment or 0)
+        if down < ZERO:
+            raise ValidationFailed(
+                'Down payment cannot be negative.', field_errors={'down_payment': ['Enter zero or more.']},
+            )
+        if down > agreed:
+            raise ValidationFailed(
+                'Down payment cannot exceed the agreed fee.',
+                field_errors={'down_payment': ['Cannot exceed agreed_fee.']}, code='down_payment_exceeds_fee',
+            )
+        if installment_duration and installment_duration not in INSTALLMENT_DURATIONS:
+            raise ValidationFailed(
+                f"installment_duration must be one of {', '.join(INSTALLMENT_DURATIONS)}.",
+                field_errors={'installment_duration': ['Choose a valid payment duration.']},
+            )
+        if down_payment_mode not in DOWN_PAYMENT_MODES:
+            raise ValidationFailed(
+                'Choose a valid down payment mode.', field_errors={'down_payment_mode': ['Invalid payment mode.']},
+            )
+
+        remaining = max(agreed - down, ZERO)
+
+        if installments is None:
+            normalized = FinanceService.generate_installment_schedule(
+                agreed_fee=agreed, down_payment=down,
+                installment_duration=installment_duration,
+                first_payment_date=first_payment_date,
+                num_installments=num_installments,
+                duration_months=duration_months,
+            )
+            normalized = FinanceService.validate_installment_schedule(
+                agreed_fee=remaining, installments=normalized, num_installments=None,
+            )
+        else:
+            normalized = FinanceService.validate_installment_schedule(
+                agreed_fee=remaining, installments=installments, num_installments=num_installments,
+            )
 
         student_user = User.objects.select_for_update().get(pk=student_user.pk)
 
@@ -730,12 +1098,14 @@ class FinanceService:
 
         plan = StudentFeePlan.objects.create(
             student=student_user,
-            total_amount=_money(agreed_fee),
+            total_amount=agreed,
             num_installments=len(normalized),
             created_by=actor,
             source=source,
             notes=notes,
             fee_structure=fee_structure,
+            installment_duration=installment_duration or None,
+            down_payment=down,
         )
 
         for row in normalized:
@@ -751,12 +1121,29 @@ class FinanceService:
 
         FinanceService.reconcile_student(student_user)
 
+        # Atomic down payment inside the same transaction: a Payment + Receipt
+        # are created; total_paid includes it; pending_balance deducts it once.
+        if down > ZERO:
+            FinanceService.record_payment(
+                student_user=student_user,
+                amount=down,
+                payment_mode=down_payment_mode,
+                reference_number=down_payment_reference,
+                installment_id=None,
+                recorded_by=actor,
+                actor=actor,
+                enforce_permissions=False,
+            )
+
         from institute_crm import audit
         audit.record_audit(
             actor=actor, action=audit.CREATE, instance=plan, model_name='StudentFeePlan',
             changes={
-                'total_amount': str(_money(agreed_fee)),
+                'total_amount': str(agreed),
                 'num_installments': len(normalized),
+                'installment_duration': installment_duration or None,
+                'down_payment': str(down),
+                'down_payment_mode': down_payment_mode if down > ZERO else None,
                 'installments': [
                     {'installment_number': r['installment_number'], 'due_date': r['due_date'], 'amount': str(r['amount'])}
                     for r in normalized
@@ -809,9 +1196,14 @@ class FinanceService:
         *,
         actor: User | None,
         student_user: User,
-        installments: list[dict],
+        installments: list[dict] | None = None,
         num_installments: int | None = None,
         notes: str | None = None,
+        installment_duration: str | None = None,
+        down_payment=None,
+        down_payment_mode: str | None = None,
+        down_payment_reference: str | None = None,
+        first_payment_date=None,
     ) -> StudentFeePlan:
         """Atomically replace a student's installment schedule.
 
@@ -867,9 +1259,57 @@ class FinanceService:
         paid_now: dict = dict(pre['allocated'])
         linked_paid = {e.pk: FinanceService.installment_paid_amount(e) for e in existing}
 
-        normalized = FinanceService.validate_installment_schedule(
-            agreed_fee=agreed_fee, installments=installments, num_installments=num_installments,
+        # ---- find or create the per-student plan (never duplicate; no created_by check)
+        plan = (
+            StudentFeePlan.objects.select_for_update()
+            .filter(student=student_user, is_deleted=False)
+            .order_by('created_at', 'pk')
+            .first()
         )
+
+        # Effective down payment: explicit arg wins; else keep current plan value.
+        current_down = _money(plan.down_payment) if plan is not None else ZERO
+        if down_payment is not None:
+            effective_down = _money(down_payment)
+            if effective_down < ZERO:
+                raise ValidationFailed(
+                    'Down payment cannot be negative.', field_errors={'down_payment': ['Enter zero or more.']},
+                )
+            if effective_down > agreed_fee:
+                raise ValidationFailed(
+                    'Down payment cannot exceed the agreed fee.',
+                    field_errors={'down_payment': ['Cannot exceed agreed_fee.']}, code='down_payment_exceeds_fee',
+                )
+        else:
+            effective_down = current_down
+
+        if installment_duration and installment_duration not in INSTALLMENT_DURATIONS:
+            raise ValidationFailed(
+                f"installment_duration must be one of {', '.join(INSTALLMENT_DURATIONS)}.",
+                field_errors={'installment_duration': ['Choose a valid payment duration.']},
+            )
+        if down_payment_mode and down_payment_mode not in DOWN_PAYMENT_MODES:
+            raise ValidationFailed(
+                'Choose a valid down payment mode.', field_errors={'down_payment_mode': ['Invalid payment mode.']},
+            )
+
+        remaining = max(agreed_fee - effective_down, ZERO)
+
+        if installments is None:
+            # duration-driven regeneration
+            generated = FinanceService.generate_installment_schedule(
+                agreed_fee=agreed_fee, down_payment=effective_down,
+                installment_duration=installment_duration or (plan.installment_duration if plan else None),
+                first_payment_date=first_payment_date,
+                num_installments=num_installments,
+            )
+            normalized = FinanceService.validate_installment_schedule(
+                agreed_fee=remaining, installments=generated, num_installments=None,
+            )
+        else:
+            normalized = FinanceService.validate_installment_schedule(
+                agreed_fee=remaining, installments=installments, num_installments=num_installments,
+            )
 
         # ---- match edited rows to existing installments (by id, else by order)
         existing_by_id = {str(e.pk): e for e in existing}
@@ -928,13 +1368,6 @@ class FinanceService:
                     code='paid_installment_conflict',
                 )
 
-        # ---- find or create the per-student plan (never duplicate; no created_by check)
-        plan = (
-            StudentFeePlan.objects.select_for_update()
-            .filter(student=student_user, is_deleted=False)
-            .order_by('created_at', 'pk')
-            .first()
-        )
         if plan is None:
             plan = StudentFeePlan.objects.create(
                 student=student_user,
@@ -956,6 +1389,9 @@ class FinanceService:
 
         plan.total_amount = agreed_fee
         plan.num_installments = len(normalized)
+        plan.down_payment = effective_down
+        if installment_duration is not None:
+            plan.installment_duration = installment_duration or None
         if notes is not None:
             plan.notes = notes
         plan.save()
@@ -1039,6 +1475,68 @@ class FinanceService:
             remainder -= CENT
             i += 1
         return parts
+
+    @staticmethod
+    def generate_installment_schedule(
+        *,
+        agreed_fee,
+        down_payment=ZERO,
+        installment_duration: str | None = None,
+        first_payment_date=None,
+        num_installments: int | None = None,
+        duration_months=None,
+    ) -> list[dict]:
+        """Duration-driven schedule for the fee *remaining after down payment*.
+
+        ``remaining_fee = max(agreed_fee - down_payment, 0)``. The remaining
+        total is split exactly across ``num_installments`` rows; when not given,
+        count = ``duration_months / interval`` (course tenure; fallback 1).
+        Subsequent due dates are ``anchor + k * interval`` (k = 1, 2, ...),
+        calendar-safe; ``first_payment_date`` (the first payment / down-payment
+        date) anchors the schedule and defaults to today. A full upfront payment
+        (``down_payment == agreed_fee``) yields an empty schedule.
+        """
+        agreed = _money(agreed_fee)
+        down = _money(down_payment or 0)
+        if down < ZERO:
+            raise ValueError('down_payment cannot be negative')
+        remaining = max(agreed - down, ZERO)
+        if remaining <= ZERO:
+            return []
+
+        if installment_duration and installment_duration not in INSTALLMENT_DURATIONS:
+            raise ValueError(
+                f"installment_duration must be one of {', '.join(INSTALLMENT_DURATIONS)}."
+            )
+        duration = installment_duration or DURATION_MONTHLY
+
+        if num_installments is not None:
+            try:
+                n = int(num_installments)
+            except (TypeError, ValueError):
+                raise ValueError('num_installments must be an integer.')
+        else:
+            n = num_installments_for_duration(
+                duration_months, duration, fallback=DEFAULT_INSTALLMENT_COUNT,
+            )
+        n = max(1, n)
+
+        if first_payment_date is None:
+            anchor = timezone.now().date()
+        elif isinstance(first_payment_date, date):
+            anchor = first_payment_date
+        else:
+            anchor = date.fromisoformat(str(first_payment_date).strip()[:10])
+
+        amounts = FinanceService.split_total(remaining, n)
+        rows: list[dict] = []
+        for k, amount in enumerate(amounts, start=1):
+            rows.append({
+                'due_date': add_interval(anchor, duration, k).isoformat(),
+                'amount': amount,
+                'installment_number': k,
+            })
+        return rows
 
     # ------------------------------------------------------------- refunds
     @staticmethod

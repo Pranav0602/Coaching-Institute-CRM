@@ -68,6 +68,19 @@ class LeadConvertSerializer(serializers.Serializer):
     course_id = serializers.UUIDField()
     batch_id = serializers.UUIDField()
     agreed_fee = serializers.DecimalField(max_digits=10, decimal_places=2)
+    # Duration-driven scheduling + down payment (all optional).
+    installment_duration = serializers.ChoiceField(
+        choices=['MONTHLY', 'ONE_AND_HALF_MONTHS', 'TWO_MONTHS', 'THREE_MONTHS'],
+        required=False, allow_null=True,
+    )
+    down_payment = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=0, required=False, default=0)
+    down_payment_mode = serializers.ChoiceField(
+        choices=['CASH', 'UPI', 'CARD', 'BANK_TRANSFER'], required=False, default='CASH',
+    )
+    down_payment_reference = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    first_payment_date = serializers.DateField(required=False, allow_null=True)
+    num_installments = serializers.IntegerField(required=False, min_value=1)
+    installments = serializers.ListField(child=serializers.DictField(), required=False, allow_empty=False)
 
 
 class PublicLeadEnquirySerializer(serializers.Serializer):

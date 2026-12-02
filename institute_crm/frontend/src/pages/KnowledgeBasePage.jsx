@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Box, Button, Card, CardContent, Chip, Dialog, DialogTitle, DialogContent, DialogActions,
   TextField, MenuItem, Stack, Typography, Grid, IconButton, Alert, Tabs, Tab, Tooltip,
@@ -11,6 +11,7 @@ import {
 import api from '../services/api';
 import { PageHeader, MetricCards } from './PageLayout';
 import { useAuth, ROLES } from '../context/AuthContext';
+import { useBranch } from '../context/BranchContext';
 
 const CATEGORY_OPTIONS = [
   { value: 'ADMISSION_POLICY', label: 'Admission Policy', icon: <Policy fontSize="small" /> },
@@ -64,15 +65,26 @@ const KnowledgeBasePage = () => {
   });
   const [fileName, setFileName] = useState('');
 
+  // Branch scope comes solely from the top-nav selection; no per-section branch filter.
+  const { selectedBranchId, isSuperAdmin } = useBranch() || {};
+  // Monotonic request id: no stale-branch overwrite on rapid switching.
+  const requestSeq = useRef(0);
+
   const fetchData = useCallback(async () => {
+    // Super admins are always branch-scoped; never fetch/show all branches at once.
+    if (isSuperAdmin && !selectedBranchId) { requestSeq.current += 1; setDocuments([]); setLoading(false); return; }
+    const seq = ++requestSeq.current;
     setLoading(true);
     setError(null);
     try {
+      const branchParams = selectedBranchId ? { branch_id: selectedBranchId } : {};
       const [docRes, courseRes, statsRes] = await Promise.all([
-        api.get('/rag/documents/'),
-        api.get('/academics/courses/').catch(() => ({ data: [] })),
-        api.get('/rag/stats/').catch(() => null),
+        api.get('/rag/documents/', { params: branchParams }),
+        api.get('/academics/courses/', { params: branchParams }).catch(() => ({ data: [] })),
+        // branch_id on /rag/stats/
+        api.get('/rag/stats/', { params: branchParams }).catch(() => null),
       ]);
+      if (seq !== requestSeq.current) return;
       const docs = Array.isArray(docRes?.data) ? docRes.data : (Array.isArray(docRes) ? docRes : docRes?.data?.results || []);
       // handle paginated response
       const docList = Array.isArray(docs) ? docs : (docs?.results || []);
@@ -86,12 +98,13 @@ const KnowledgeBasePage = () => {
       if (statsRes?.data) setStats(statsRes.data);
       else if (statsRes) setStats(statsRes);
     } catch (e) {
+      if (seq !== requestSeq.current) return;
       setError(e?.detail || e?.message || 'Could not load knowledge base. Please ensure the API is running.');
       setDocuments([]);
     } finally {
-      setLoading(false);
+      if (seq === requestSeq.current) setLoading(false);
     }
-  }, []);
+  }, [selectedBranchId, isSuperAdmin]);
 
   useEffect(() => { fetchData(); }, [fetchData]);
 

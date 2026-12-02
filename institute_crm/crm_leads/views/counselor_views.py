@@ -58,7 +58,14 @@ class LeadViewSet(viewsets.ModelViewSet):
                 course_id=serializer.validated_data['course_id'],
                 batch_id=serializer.validated_data['batch_id'],
                 agreed_fee=serializer.validated_data['agreed_fee'],
-                created_by_user=request.user
+                created_by_user=request.user,
+                installment_duration=serializer.validated_data.get('installment_duration'),
+                down_payment=serializer.validated_data.get('down_payment') or 0,
+                down_payment_mode=serializer.validated_data.get('down_payment_mode') or 'CASH',
+                down_payment_reference=serializer.validated_data.get('down_payment_reference'),
+                first_payment_date=serializer.validated_data.get('first_payment_date'),
+                num_installments=serializer.validated_data.get('num_installments'),
+                installments=serializer.validated_data.get('installments'),
             )
             return Response(res, status=status.HTTP_201_CREATED)
         except Exception as e:

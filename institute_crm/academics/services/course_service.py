@@ -65,6 +65,21 @@ class CourseService:
         )
 
     @staticmethod
+    def _branch_linked_filter(branch_id) -> Q:
+        """A course matches a branch when linked to it via active Batch,
+        ``CourseEnrolment`` (enrolment batch or student branch), direct
+        ``StudentProfile`` course, or ``TeacherAssignment`` - consistent with
+        :meth:`visible_courses`. ``.distinct()`` should be applied by callers.
+        """
+        return (
+            Q(batches__branch_id=branch_id, batches__is_deleted=False)
+            | Q(enrolments__batch__branch_id=branch_id, enrolments__is_deleted=False)
+            | Q(enrolments__student__branch_id=branch_id, enrolments__is_deleted=False)
+            | Q(direct_students__user__branch_id=branch_id, direct_students__is_deleted=False)
+            | Q(teacher_assignments__branch_id=branch_id, teacher_assignments__is_deleted=False)
+        )
+
+    @staticmethod
     def filter_courses(actor: User, *, search: str | None = None, field_of_engineering: str | None = None, branch_id=None):
         queryset = CourseService.visible_courses(actor)
         if search:
@@ -79,9 +94,7 @@ class CourseService:
 
             if not is_global(actor) and getattr(actor, "branch_id", None):
                 branch_id = actor.branch_id
-            queryset = queryset.filter(
-                Q(batches__branch_id=branch_id, batches__is_deleted=False)
-            ).distinct()
+            queryset = queryset.filter(CourseService._branch_linked_filter(branch_id)).distinct()
         return queryset
 
     @staticmethod
@@ -196,18 +209,31 @@ class CourseService:
     # ------------------------------------------------------------- statistics
 
     @staticmethod
-    def catalogue_summary(actor: User):
-        """Per-course counts, used by the courses list and the admin dashboard."""
+    def catalogue_summary(actor: User, *, branch_id=None):
+        """Per-course counts, used by the courses list and the admin dashboard.
+
+        When ``branch_id`` names a branch, counts are narrowed to that branch
+        (courses offered there, its batches, its enrolments) - never widened.
+        """
+        queryset = CourseService.visible_courses(actor)
+        batch_filter = Q(batches__is_deleted=False)
+        enrolment_filter = Q(enrolments__is_deleted=False, enrolments__status="ACTIVE")
+        if branch_id:
+            # Non-global callers can never inspect another branch's offerings.
+            if not is_global(actor) and getattr(actor, "branch_id", None):
+                branch_id = actor.branch_id
+            # Course matches a branch via active Batch, CourseEnrolment,
+            # direct StudentProfile course, or TeacherAssignment.
+            queryset = queryset.filter(CourseService._branch_linked_filter(branch_id)).distinct()
+            # counts only count rows belonging to this branch
+            batch_filter &= Q(batches__branch_id=branch_id)
+            enrolment_filter &= Q(enrolments__batch__branch_id=branch_id)
         return list(
-            CourseService.visible_courses(actor)
+            queryset
             .annotate(
                 subject_count=Count("subjects", filter=Q(subjects__is_deleted=False), distinct=True),
-                batch_count=Count("batches", filter=Q(batches__is_deleted=False), distinct=True),
-                enrolment_count=Count(
-                    "enrolments",
-                    filter=Q(enrolments__is_deleted=False, enrolments__status="ACTIVE"),
-                    distinct=True,
-                ),
+                batch_count=Count("batches", filter=batch_filter, distinct=True),
+                enrolment_count=Count("enrolments", filter=enrolment_filter, distinct=True),
             )
             .values("id", "code", "title", "total_fee", "field_of_engineering", "subject_count", "batch_count", "enrolment_count")
         )

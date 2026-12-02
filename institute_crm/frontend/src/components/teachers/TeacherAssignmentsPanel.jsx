@@ -7,7 +7,8 @@ import {
 } from '@mui/material';
 import { Add, DeleteOutline, Refresh, School } from '@mui/icons-material';
 import api, { unwrapList } from '../../services/api';
-import { useAuth, ROLES } from '../../context/AuthContext';
+import { useAuth } from '../../context/AuthContext';
+import { useBranch } from '../../context/BranchContext';
 
 const errorMessage = (error, fallback = 'Something went wrong.') => {
   const data = error?.response?.data ?? error ?? {};
@@ -28,7 +29,8 @@ const errorMessage = (error, fallback = 'Something went wrong.') => {
  */
 export const TeacherAssignmentsPanel = () => {
   const { user } = useAuth();
-  const isSuperAdmin = user?.role_code === ROLES.SUPER_ADMIN;
+  // SuperAdmin detection via useBranch().isSuperAdmin (matching activeRole).
+  const { selectedBranchId, isSuperAdmin, branches: ctxBranches } = useBranch() || {};
 
   const [assignments, setAssignments] = useState([]);
   const [teachers, setTeachers] = useState([]);
@@ -38,34 +40,44 @@ export const TeacherAssignmentsPanel = () => {
 
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [branchFilter, setBranchFilter] = useState('');
   const [form, setForm] = useState({ teacher: '', branch: '', course_ids: [], notes: '' });
   const [branchCourses, setBranchCourses] = useState([]);
   const [loadingCourses, setLoadingCourses] = useState(false);
 
   const ownBranch = user?.branch || '';
+  // Branch scope comes solely from the top-nav selection; no per-section branch filter.
+  const branchFilter = selectedBranchId || '';
+  // monotonic request guard: a slower response for a previous branch can't overwrite
+  const requestSeq = React.useRef(0);
 
   const showToast = (message, severity = 'success') => setToast({ open: true, message, severity });
 
   const load = useCallback(async () => {
+    const seq = ++requestSeq.current;
+    // Super admins are always branch-scoped; never fetch/show all branches at once.
+    if (isSuperAdmin && !branchFilter) { setAssignments([]); setLoading(false); return; }
     setLoading(true);
     try {
       const branchParams = {};
       if (branchFilter) branchParams.branch_id = branchFilter;
       const [assignRes, teacherRes, branchRes] = await Promise.all([
         api.get('/academics/teacher-assignments/', { params: branchParams }).catch(() => ({ data: [] })),
-        api.get('/accounts/users/', { params: { role: 'TEACHER' } }).catch(() => ({ data: [] })),
+        api.get('/accounts/users/', { params: { role: 'TEACHER', ...branchParams } }).catch(() => ({ data: [] })),
         api.get('/accounts/branches/').catch(() => ({ data: [] })),
       ]);
+      if (seq !== requestSeq.current) return;
       setAssignments(unwrapList(assignRes));
       setTeachers(unwrapList(teacherRes));
-      setBranches(unwrapList(branchRes));
+      const branchList = unwrapList(branchRes);
+      setBranches(branchList.length ? branchList : (ctxBranches || []));
     } catch (err) {
+      if (seq !== requestSeq.current) return;
       showToast(errorMessage(err, 'Could not load teacher assignments.'), 'error');
     } finally {
-      setLoading(false);
+      if (seq === requestSeq.current) setLoading(false);
     }
-  }, [branchFilter]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [branchFilter, isSuperAdmin]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -99,7 +111,7 @@ export const TeacherAssignmentsPanel = () => {
   );
 
   const openDialog = () => {
-    setForm({ teacher: '', branch: isSuperAdmin ? '' : ownBranch, course_ids: [], notes: '' });
+    setForm({ teacher: '', branch: isSuperAdmin ? branchFilter : ownBranch, course_ids: [], notes: '' });
     setOpen(true);
   };
 
@@ -151,15 +163,6 @@ export const TeacherAssignmentsPanel = () => {
         Assign a teacher to {isSuperAdmin ? 'a branch' : 'your branch'} and choose the courses they teach.
         Courses are validated to belong to that branch; duplicate assignments are rejected.
       </Typography>
-
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ mb: 2 }}>
-        {isSuperAdmin && (
-          <TextField select size="small" label="Filter by branch" value={branchFilter} onChange={(e) => setBranchFilter(e.target.value)} sx={{ minWidth: 220 }}>
-            <MenuItem value="">All branches</MenuItem>
-            {branches.map((b) => <MenuItem key={b.id} value={b.id}>{b.name}</MenuItem>)}
-          </TextField>
-        )}
-      </Stack>
 
       {loading ? (
         <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}><CircularProgress /></Box>

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Avatar, Box, Button, Card, Chip, CircularProgress, Dialog, DialogActions,
   DialogContent, DialogTitle, Grid, IconButton, MenuItem,
@@ -12,14 +12,11 @@ import { AddStudentModal } from '../components/students/AddStudentModal';
 import { StudentProfileDialog } from '../components/students/StudentProfileDialog';
 import api, { unwrapList } from '../services/api';
 import { useAuth, ROLES } from '../context/AuthContext';
+import { useBranch } from '../context/BranchContext';
 
 const formatDate = (value) => {
   if (!value) return '—';
-  try {
-    return new Date(value).toLocaleDateString(undefined, { dateStyle: 'medium' });
-  } catch {
-    return value;
-  }
+  try { return new Date(value).toLocaleDateString(undefined, { dateStyle: 'medium' }); } catch { return value; }
 };
 
 const extractError = (err, fallback) => {
@@ -35,23 +32,56 @@ const extractError = (err, fallback) => {
   return err?.message || fallback;
 };
 
-const withinDays = (value, days) => {
-  if (!value) return false;
-  const then = new Date(value).getTime();
-  if (Number.isNaN(then)) return false;
-  return Date.now() - then <= days * 24 * 60 * 60 * 1000;
+// map a /profiles/students/ row (already includes user_detail + branch) to table row
+const mapProfileRow = (profile) => {
+  const user = profile.user_detail || {};
+  const branchId = profile.branch || user.branch || '';
+  return {
+    id: profile.user || user.id,
+    user,
+    profile,
+    full_name: profile.student_name || user.full_name || `${user.first_name || ''} ${user.last_name || ''}`.trim() || user.username,
+    reg_no: profile.reg_no || '—',
+    course_id: profile.course || profile.ongoing_batch?.course_id || '',
+    course_title: profile.course_title || '—',
+    batch_id: profile.batch || '',
+    batch_name: profile.batch_name || 'Not assigned',
+    branch_id: branchId,
+    branch_name: profile.branch_name || '—',
+    contact: [user.phone, user.email].filter(Boolean).join(' · '),
+    mobile: user.phone || profile.phone || '',
+    secondary_phone: profile.secondary_phone || '',
+    softwares: Array.isArray(profile.softwares) ? profile.softwares : [],
+    admission_date: user.date_joined || profile.created_at,
+    status: user.is_active === false ? 'INACTIVE' : 'ACTIVE',
+    admission_status: profile.admission_status || 'PENDING',
+    cancellation_reason: profile.cancellation_reason || '',
+    is_enrolled: Boolean(profile.is_enrolled),
+    deletion_eligible: Boolean(profile.deletion_eligible),
+    profile_id: profile.id || profile.reg_no || '',
+  };
 };
 
 export const StudentsPage = () => {
   const { user } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const isReceptionDesk = [ROLES.RECEPTIONIST, ROLES.ADMISSION_COUNSELOR].includes(user?.role_code);
-  const isSuperAdmin = user?.role_code === ROLES.SUPER_ADMIN;
   const canManageAdmissions = [ROLES.RECEPTIONIST, ROLES.BRANCH_ADMIN, ROLES.SUPER_ADMIN].includes(user?.role_code);
 
-  const [students, setStudents] = useState([]);
-  const [profiles, setProfiles] = useState([]);
-  const [branches, setBranches] = useState([]);
+  // Branch scope: Super Admin uses the single top-nav selection; role detection
+  // uses useBranch().isSuperAdmin (matching activeRole).
+  const branchCtx = useBranch() || {};
+  const { selectedBranchId, branches: ctxBranches } = branchCtx;
+  const isSuperAdmin = branchCtx.isSuperAdmin ?? false;
+
+  const [rows, setRows] = useState([]);
+  const [totalCount, setTotalCount] = useState(0);
+  const [metrics, setMetrics] = useState([
+    { label: 'Active Students', value: 0 },
+    { label: 'Recently Enrolled', value: 0, note: 'Last 30 days', color: 'success.main' },
+    { label: 'Cancelled Admissions', value: 0 },
+    { label: 'Branches', value: 0 },
+  ]);
   const [courses, setCourses] = useState([]);
   const [batches, setBatches] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -62,8 +92,8 @@ export const StudentsPage = () => {
   const [selectedRow, setSelectedRow] = useState(null);
   const [toast, setToast] = useState({ open: false, message: '', severity: 'success' });
 
-  // `branch` is a list for Super Admin (multi-branch filter); single value otherwise.
-  const [filters, setFilters] = useState({ search: '', branch: [], course: '', batch: '', status: '' });
+  const [filters, setFilters] = useState({ search: '', branch: [], course: '', batch: '', status: '', admission_status: '' });
+  const [searchInput, setSearchInput] = useState('');
   const [page, setPage] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(25);
 
@@ -74,40 +104,131 @@ export const StudentsPage = () => {
   const [deleteReason, setDeleteReason] = useState('');
   const [actionBusy, setActionBusy] = useState(false);
 
-  const selectedBranches = Array.isArray(filters.branch) ? filters.branch : (filters.branch ? [filters.branch] : []);
+  // Monotonic request id: a slower response for a previously selected branch
+  // can never overwrite the currently selected branch (no stale-branch leakage).
+  const requestSeq = useRef(0);
 
+  // reuse branches from BranchContext for SuperAdmin; fetch for other roles
+  const [fetchedBranches, setFetchedBranches] = useState([]);
+  const branches = isSuperAdmin && ctxBranches?.length ? ctxBranches : fetchedBranches;
+
+  const selectedBranches = isSuperAdmin
+    ? (selectedBranchId ? [selectedBranchId] : [])
+    : (Array.isArray(filters.branch) ? filters.branch : (filters.branch ? [filters.branch] : []));
+  const selectedBranchesKey = selectedBranches.join(',');
+
+  const branchParams = useMemo(() => {
+    if (selectedBranches.length === 1) return { branch_id: selectedBranches[0] };
+    if (selectedBranches.length > 1) return { branch_ids: selectedBranches };
+    return {};
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedBranchesKey]);
+
+  // reset course/batch filter selections when the selected branch changes
+  useEffect(() => {
+    setFilters((prev) => ({ ...prev, course: '', batch: '' }));
+    setPage(0);
+  }, [selectedBranchId]);
+
+  // debounced server-side search
+  useEffect(() => {
+    const id = setTimeout(() => setFilters((prev) => ({ ...prev, search: searchInput })), 300);
+    return () => clearTimeout(id);
+  }, [searchInput]);
+
+  // ---- fetch branches (non-super-admin only; SuperAdmin reuses BranchContext)
+  useEffect(() => {
+    if (isSuperAdmin) return;
+    let cancelled = false;
+    api.get('/accounts/branches/').then((res) => { if (!cancelled) setFetchedBranches(unwrapList(res)); }).catch(() => { if (!cancelled) setFetchedBranches([]); });
+    return () => { cancelled = true; };
+  }, [isSuperAdmin]);
+
+  // ---- fetch filter dropdown data with branch scoping (separate, not racing roster)
+  useEffect(() => {
+    if (isSuperAdmin && !selectedBranchId) { setCourses([]); setBatches([]); return; }
+    let cancelled = false;
+    Promise.all([
+      api.get('/academics/courses/', { params: branchParams }).catch(() => ({ data: [] })),
+      api.get('/academics/batches/', { params: branchParams }).catch(() => ({ data: [] })),
+    ]).then(([courseRes, batchRes]) => {
+      if (cancelled) return;
+      setCourses(unwrapList(courseRes));
+      setBatches(unwrapList(batchRes));
+    });
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedBranchesKey, isSuperAdmin, selectedBranchId]);
+
+  // ---- single paginated endpoint, server-side filtering, requestSeq guard
   const fetchData = useCallback(() => {
+    if (isSuperAdmin && !selectedBranchId) {
+      requestSeq.current += 1;
+      setRows([]); setTotalCount(0); setLoading(false);
+      return;
+    }
+    const seq = ++requestSeq.current;
     setLoading(true);
     setError(null);
     setErrorDetail('');
-    const branchParams = {};
-    if (selectedBranches.length === 1) branchParams.branch_id = selectedBranches[0];
-    else if (selectedBranches.length > 1) branchParams.branch_ids = selectedBranches;
-    Promise.all([
-      api.get('/accounts/users/', { params: { role: 'STUDENT', ...branchParams } }),
-      api.get('/profiles/students/', { params: branchParams }).catch(() => ({ data: [] })),
-      api.get('/accounts/branches/').catch(() => ({ data: [] })),
-      api.get('/academics/courses/').catch(() => ({ data: [] })),
-      api.get('/academics/batches/').catch(() => ({ data: [] })),
-    ])
-      .then(([studentRes, profileRes, branchRes, courseRes, batchRes]) => {
-        setStudents(unwrapList(studentRes));
-        setProfiles(unwrapList(profileRes));
-        setBranches(unwrapList(branchRes));
-        setCourses(unwrapList(courseRes));
-        setBatches(unwrapList(batchRes));
+
+    const params = {
+      page: page + 1,
+      page_size: rowsPerPage,
+      ...branchParams,
+    };
+    if (filters.search.trim()) params.search = filters.search.trim();
+    if (filters.course) params.course_id = filters.course;
+    if (filters.batch) params.batch_id = filters.batch;
+    if (filters.status === 'ACTIVE') params.is_active = true;
+    else if (filters.status === 'INACTIVE') params.is_active = false;
+    if (filters.admission_status) params.admission_status = filters.admission_status;
+
+    // surface real API errors; do NOT mask /profiles/students/ failures
+    api.get('/profiles/students/', { params })
+      .then((res) => {
+        if (seq !== requestSeq.current) return; // stale branch response
+        const body = res?.data ?? res;
+        const data = body?.data ?? body;
+        const results = Array.isArray(data) ? data : (data?.results || []);
+        const count = Array.isArray(data) ? data.length : (data?.count ?? results.length);
+        setRows((results || []).map(mapProfileRow));
+        setTotalCount(count);
       })
       .catch((err) => {
-        setStudents([]);
-        setProfiles([]);
-        setError(err?.detail || 'Could not load students.');
+        if (seq !== requestSeq.current) return;
+        setRows([]);
+        setTotalCount(0);
+        setError(extractError(err, 'Could not load students.'));
         setErrorDetail(err?.message || '');
       })
-      .finally(() => setLoading(false));
+      .finally(() => { if (seq === requestSeq.current) setLoading(false); });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedBranches.join(',')]);
+  }, [isSuperAdmin, selectedBranchId, selectedBranchesKey, filters, page, rowsPerPage]);
 
   useEffect(() => { fetchData(); }, [fetchData]);
+  useEffect(() => { setPage(0); }, [filters, selectedBranchesKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ---- branch-scoped metrics from SQL aggregates
+  useEffect(() => {
+    if (isSuperAdmin && !selectedBranchId) return;
+    let cancelled = false;
+    api.get('/profiles/students/metrics/', { params: branchParams })
+      .then((res) => {
+        if (cancelled) return;
+        const m = res?.data ?? res;
+        const d = m?.data ?? m;
+        setMetrics([
+          { label: 'Active Students', value: d.active_count ?? 0 },
+          { label: 'Recently Enrolled', value: d.recent_count ?? 0, note: 'Last 30 days', color: 'success.main' },
+          { label: 'Cancelled Admissions', value: d.cancelled_count ?? 0 },
+          { label: 'Branches', value: isSuperAdmin ? (selectedBranchId ? 1 : 0) : 1 },
+        ]);
+      })
+      .catch(() => { /* metrics are best-effort */ });
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedBranchesKey, isSuperAdmin, selectedBranchId]);
 
   useEffect(() => {
     if (isReceptionDesk && user?.branch) {
@@ -127,171 +248,62 @@ export const StudentsPage = () => {
     }
   }, [searchParams, setSearchParams]);
 
-  const rows = useMemo(() => {
-    const profileByUser = new Map(profiles.map((p) => [p.user, p]));
-    const batchById = new Map(batches.map((b) => [b.id, b]));
-    return students.map((student) => {
-      const profile = profileByUser.get(student.id) || {};
-      const branchName = student.branch_name || profile.branch_name;
-      const batch = batchById.get(profile.batch);
-      return {
-        id: student.id,
-        user: student,
-        profile,
-        full_name: student.full_name || `${student.first_name || ''} ${student.last_name || ''}`.trim() || student.username,
-        reg_no: profile.reg_no || '—',
-        course_id: profile.course || batch?.course || '',
-        course_title: profile.course_title || '—',
-        batch_id: profile.batch || '',
-        batch_name: profile.batch_name || 'Not assigned',
-        branch_id: student.branch || profile.branch || '',
-        branch_name: branchName || '—',
-        contact: [student.phone, student.email].filter(Boolean).join(' · '),
-        mobile: student.phone || '',
-        secondary_phone: profile.secondary_phone || '',
-        softwares: Array.isArray(profile.softwares) ? profile.softwares : [],
-        admission_date: student.date_joined,
-        status: student.is_active === false ? 'INACTIVE' : 'ACTIVE',
-        admission_status: profile.admission_status || 'PENDING',
-        cancellation_reason: profile.cancellation_reason || '',
-        is_enrolled: Boolean(profile.is_enrolled),
-        deletion_eligible: Boolean(profile.deletion_eligible),
-        profile_id: profile.id || profile.reg_no || '',
-      };
-    }).sort((a, b) => {
-      const aRegNo = a.reg_no === '—' ? '' : a.reg_no;
-      const bRegNo = b.reg_no === '—' ? '' : b.reg_no;
-      if (!aRegNo && !bRegNo) return a.full_name.localeCompare(b.full_name);
-      if (!aRegNo) return 1;
-      if (!bRegNo) return -1;
-      return aRegNo.localeCompare(bRegNo, undefined, { numeric: true, sensitivity: 'base' });
-    });
-  }, [students, profiles, batches]);
-
-  const filteredRows = useMemo(() => {
-    const term = filters.search.trim().toLowerCase();
-    const branchSel = Array.isArray(filters.branch) ? filters.branch : (filters.branch ? [filters.branch] : []);
-    return rows.filter((row) => {
-      if (branchSel.length && !branchSel.includes(row.branch_id)) return false;
-      if (filters.course && row.course_id !== filters.course && row.profile?.course !== filters.course) return false;
-      if (filters.batch && row.batch_id !== filters.batch) return false;
-      if (filters.status && row.status !== filters.status) return false;
-      if (term) {
-        const haystack = [
-          row.full_name, row.reg_no, row.user?.username, row.user?.email,
-          row.user?.phone, row.secondary_phone, row.course_title, row.batch_name,
-          ...(row.softwares || []),
-        ].filter(Boolean).join(' ').toLowerCase();
-        if (!haystack.includes(term)) return false;
-      }
-      return true;
-    });
-  }, [rows, filters]);
-
-  // Summary counts reflect the current filters (branch/search/etc.), not just totals.
-  const metrics = useMemo(() => [
-    { label: 'Active Students', value: filteredRows.filter((r) => r.status === 'ACTIVE').length },
-    { label: 'Branches', value: new Set(filteredRows.map((r) => r.branch_name).filter((b) => b && b !== '—')).size },
-    { label: 'Recently Enrolled', value: filteredRows.filter((r) => withinDays(r.admission_date, 30)).length, note: 'Last 30 days', color: 'success.main' },
-    { label: 'Cancelled Admissions', value: filteredRows.filter((r) => r.admission_status === 'CANCELLED').length },
-  ], [filteredRows]);
+  const filteredRows = rows; // server-side filtering; no client re-filter
 
   const filterBatches = useMemo(
     () => batches.filter((b) => {
-      const branchSel = Array.isArray(filters.branch) ? filters.branch : (filters.branch ? [filters.branch] : []);
-      return (!branchSel.length || branchSel.includes(b.branch)) && (!filters.course || b.course === filters.course);
+      if (selectedBranches.length && !selectedBranches.includes(b.branch)) return false;
+      if (filters.course && b.course !== filters.course) return false;
+      return true;
     }),
-    [batches, filters.branch, filters.course],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [batches, selectedBranchesKey, filters.course],
   );
-
-  const pagedRows = useMemo(
-    () => filteredRows.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage),
-    [filteredRows, page, rowsPerPage],
-  );
-
-  useEffect(() => { setPage(0); }, [filters, selectedBranches.join(',')]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleCreated = (data) => {
     const temp = data?.temporary_password;
-    setToast({
-      open: true,
-      message: temp
-        ? `Student created. Temporary password: ${temp}`
-        : 'Student created successfully.',
-      severity: 'success',
-    });
+    setToast({ open: true, message: temp ? `Student created. Temporary password: ${temp}` : 'Student created successfully.', severity: 'success' });
     fetchData();
   };
 
-  const clearFilters = () => setFilters({
-    search: '',
-    branch: isReceptionDesk ? [(user?.branch || '')].filter(Boolean) : [],
-    course: '',
-    batch: '',
-    status: '',
-  });
+  const clearFilters = () => {
+    setSearchInput('');
+    setFilters({ search: '', branch: isReceptionDesk ? [(user?.branch || '')].filter(Boolean) : [], course: '', batch: '', status: '', admission_status: '' });
+  };
 
   const showToast = (message, severity = 'success') => setToast({ open: true, message, severity });
 
-  // ---- Student cancellation & removal ------------------------------------
-  const canCancelAdmission = (row) =>
-    canManageAdmissions &&
-    row.profile_id &&
-    !row.is_enrolled &&
-    row.admission_status !== 'CANCELLED';
-
-  const canDeleteStudent = (row) =>
-    canManageAdmissions && row.profile_id && row.deletion_eligible && row.admission_status === 'CANCELLED';
+  const canCancelAdmission = (row) => canManageAdmissions && row.profile_id && !row.is_enrolled && row.admission_status !== 'CANCELLED';
+  const canDeleteStudent = (row) => canManageAdmissions && row.profile_id && row.deletion_eligible && row.admission_status === 'CANCELLED';
 
   const handleCancelAdmission = async () => {
     if (!cancelTarget) return;
     setActionBusy(true);
     try {
-      await api.post(`/profiles/students/${encodeURIComponent(cancelTarget.profile_id)}/cancel-admission/`, {
-        reason: cancelReason.trim() || undefined,
-      });
+      await api.post(`/profiles/students/${encodeURIComponent(cancelTarget.profile_id)}/cancel-admission/`, { reason: cancelReason.trim() || undefined });
       showToast(`Admission cancelled for ${cancelTarget.full_name}.`, 'success');
-      setCancelTarget(null);
-      setCancelReason('');
-      fetchData();
-    } catch (err) {
-      showToast(extractError(err, 'Could not cancel admission.'), 'error');
-    } finally {
-      setActionBusy(false);
-    }
+      setCancelTarget(null); setCancelReason(''); fetchData();
+    } catch (err) { showToast(extractError(err, 'Could not cancel admission.'), 'error'); }
+    finally { setActionBusy(false); }
   };
 
   const handleDeleteStudent = async () => {
     if (!deleteTarget) return;
     setActionBusy(true);
     try {
-      await api.delete(`/profiles/students/${encodeURIComponent(deleteTarget.profile_id)}/`, {
-        data: { confirm: true, reason: deleteReason.trim() || undefined },
-      });
+      await api.delete(`/profiles/students/${encodeURIComponent(deleteTarget.profile_id)}/`, { data: { confirm: true, reason: deleteReason.trim() || undefined } });
       showToast(`${deleteTarget.full_name} removed from the directory. History is retained for audit.`, 'success');
-      setDeleteTarget(null);
-      setDeleteReason('');
-      fetchData();
-    } catch (err) {
-      showToast(extractError(err, 'Could not remove student.'), 'error');
-    } finally {
-      setActionBusy(false);
-    }
+      setDeleteTarget(null); setDeleteReason(''); fetchData();
+    } catch (err) { showToast(extractError(err, 'Could not remove student.'), 'error'); }
+    finally { setActionBusy(false); }
   };
 
   return (
     <Box>
-      <PageHeader
-        title="Students Directory"
-        subtitle="Search, filter and open complete student profiles across your branch."
-      />
+      <PageHeader title="Students Directory" subtitle="Search, filter and open complete student profiles across your branch." />
       <Stack direction="row" spacing={1.5} sx={{ mb: 2, flexWrap: 'wrap' }}>
-        <Button variant="contained" startIcon={<PersonAdd />} onClick={() => setShowAdd(true)}>
-          Add New Student
-        </Button>
-        <Button variant="outlined" startIcon={<Refresh />} onClick={fetchData} disabled={loading}>
-          Refresh
-        </Button>
+        <Button variant="contained" startIcon={<PersonAdd />} onClick={() => setShowAdd(true)}>Add New Student</Button>
+        <Button variant="outlined" startIcon={<Refresh />} onClick={fetchData} disabled={loading}>Refresh</Button>
       </Stack>
 
       {error && (
@@ -307,42 +319,20 @@ export const StudentsPage = () => {
       <Paper sx={{ p: 2, mb: 2, borderRadius: 3 }}>
         <Grid container spacing={2}>
           <Grid item xs={12} md={4}>
-            <TextField
-              fullWidth
-              size="small"
-              label="Search name, roll no, email or phone"
-              value={filters.search}
-              onChange={(e) => setFilters({ ...filters, search: e.target.value })}
-            />
+            <TextField fullWidth size="small" label="Search name, roll no, email or phone" value={searchInput} onChange={(e) => setSearchInput(e.target.value)} />
           </Grid>
-          <Grid item xs={6} sm={3} md={2}>
-            <TextField
-              select
-              fullWidth
-              size="small"
-              label="Branch"
-              value={selectedBranches}
-              SelectProps={{
-                multiple: isSuperAdmin,
-                renderValue: (selected) => {
-                  const sel = Array.isArray(selected) ? selected : [selected];
-                  if (sel.length === 0) return 'All branches';
-                  return sel.map((id) => branches.find((b) => b.id === id)?.name || id).join(', ');
-                },
-              }}
-              onChange={(e) => {
-                const value = e.target.value;
-                const list = typeof value === 'string' ? value.split(',') : value;
-                const next = isSuperAdmin ? list : list.slice(0, 1);
-                // Branch scope changed: a previously chosen batch may not exist here.
-                setFilters((prev) => ({ ...prev, branch: next, batch: '' }));
-              }}
-              disabled={isReceptionDesk}
-              helperText={isReceptionDesk ? 'Assigned branch' : (isSuperAdmin ? 'All branches, or pick one/more' : 'Limited to your branch')}
-            >
-              {branches.map((b) => <MenuItem key={b.id} value={b.id}>{b.name}</MenuItem>)}
-            </TextField>
-          </Grid>
+          {!isSuperAdmin && (
+            <Grid item xs={6} sm={3} md={2}>
+              <TextField
+                select fullWidth size="small" label="Branch" value={selectedBranches}
+                SelectProps={{ renderValue: (selected) => { const sel = Array.isArray(selected) ? selected : [selected]; if (sel.length === 0) return 'All branches'; return sel.map((id) => branches.find((b) => b.id === id)?.name || id).join(', '); } }}
+                onChange={(e) => { const value = e.target.value; const list = typeof value === 'string' ? value.split(',') : value; const next = list.slice(0, 1); setFilters((prev) => ({ ...prev, branch: next, batch: '' })); }}
+                disabled={isReceptionDesk} helperText={isReceptionDesk ? 'Assigned branch' : 'Limited to your branch'}
+              >
+                {branches.map((b) => <MenuItem key={b.id} value={b.id}>{b.name}</MenuItem>)}
+              </TextField>
+            </Grid>
+          )}
           <Grid item xs={6} sm={3} md={2}>
             <TextField select fullWidth size="small" label="Course" value={filters.course} onChange={(e) => setFilters((prev) => ({ ...prev, course: e.target.value, batch: '' }))}>
               <MenuItem value="">All</MenuItem>
@@ -363,17 +353,15 @@ export const StudentsPage = () => {
             </TextField>
           </Grid>
         </Grid>
-        {(filters.search || selectedBranches.length > (isReceptionDesk ? 1 : 0) || filters.course || filters.batch || filters.status) && (
-          <Box sx={{ mt: 1 }}>
-            <Button size="small" onClick={clearFilters}>Clear filters</Button>
-          </Box>
+        {(filters.search || searchInput || (!isSuperAdmin && selectedBranches.length > (isReceptionDesk ? 1 : 0)) || filters.course || filters.batch || filters.status || filters.admission_status) && (
+          <Box sx={{ mt: 1 }}><Button size="small" onClick={clearFilters}>Clear filters</Button></Box>
         )}
       </Paper>
 
       <Card sx={{ borderRadius: 3, overflow: 'hidden' }}>
         <Box sx={{ p: 2.5, pb: 1, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <Typography variant="h6" sx={{ fontWeight: 700 }}>Student roster</Typography>
-          <Typography variant="body2" color="text.secondary">{filteredRows.length} student(s)</Typography>
+          <Typography variant="body2" color="text.secondary">{totalCount} student(s)</Typography>
         </Box>
         {loading ? (
           <Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}><CircularProgress /></Box>
@@ -395,98 +383,36 @@ export const StudentsPage = () => {
               </TableHead>
               <TableBody>
                 {filteredRows.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={9} align="center">
-                      <Typography color="text.secondary" sx={{ py: 4 }}>
-                        {rows.length === 0 ? 'No students yet. Use “Add New Student” to enrol the first one.' : 'No students match the current filters.'}
-                      </Typography>
-                    </TableCell>
-                  </TableRow>
-                ) : pagedRows.map((row) => (
-                  <TableRow
-                    key={row.id}
-                    hover
-                    onClick={() => setSelectedRow(row)}
-                    sx={{ cursor: 'pointer' }}
-                  >
-                    <TableCell>
-                      <Typography variant="body2" sx={{ fontWeight: 600 }}>{row.branch_name}</Typography>
-                    </TableCell>
+                  <TableRow><TableCell colSpan={9} align="center"><Typography color="text.secondary" sx={{ py: 4 }}>{totalCount === 0 ? 'No students yet. Use “Add New Student” to enrol the first one.' : 'No students match the current filters.'}</Typography></TableCell></TableRow>
+                ) : filteredRows.map((row) => (
+                  <TableRow key={row.id} hover onClick={() => setSelectedRow(row)} sx={{ cursor: 'pointer' }}>
+                    <TableCell><Typography variant="body2" sx={{ fontWeight: 600 }}>{row.branch_name}</Typography></TableCell>
                     <TableCell sx={{ fontWeight: 600 }}>{row.reg_no}</TableCell>
                     <TableCell>
                       <Stack direction="row" spacing={1.5} alignItems="center">
-                        <Avatar sx={{ width: 34, height: 34, bgcolor: 'primary.main', fontSize: 14 }}>
-                          {(row.full_name || 'S').charAt(0)}
-                        </Avatar>
-                        <Box>
-                          <Typography variant="body2" sx={{ fontWeight: 700 }}>{row.full_name}</Typography>
-                          <Typography variant="caption" color="text.secondary">{row.user?.username}</Typography>
-                        </Box>
+                        <Avatar sx={{ width: 34, height: 34, bgcolor: 'primary.main', fontSize: 14 }}>{(row.full_name || 'S').charAt(0)}</Avatar>
+                        <Box><Typography variant="body2" sx={{ fontWeight: 700 }}>{row.full_name}</Typography><Typography variant="caption" color="text.secondary">{row.user?.username}</Typography></Box>
                       </Stack>
                     </TableCell>
-                    <TableCell>
-                      <Typography variant="body2">{row.mobile || '—'}</Typography>
-                      {row.secondary_phone && (
-                        <Typography variant="caption" color="text.secondary" display="block">Alt: {row.secondary_phone}</Typography>
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      <Typography variant="body2">{row.course_title}</Typography>
-                      <Typography variant="caption" color="text.secondary">{row.batch_name}</Typography>
-                    </TableCell>
+                    <TableCell><Typography variant="body2">{row.mobile || '—'}</Typography>{row.secondary_phone && <Typography variant="caption" color="text.secondary" display="block">Alt: {row.secondary_phone}</Typography>}</TableCell>
+                    <TableCell><Typography variant="body2">{row.course_title}</Typography><Typography variant="caption" color="text.secondary">{row.batch_name}</Typography></TableCell>
                     <TableCell>
                       {row.softwares && row.softwares.length > 0 ? (
-                        <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap sx={{ maxWidth: 220 }}>
-                          {row.softwares.map((sw, idx) => (
-                            <Chip key={idx} label={sw} size="small" sx={{ fontSize: '0.72rem', height: 20 }} />
-                          ))}
-                        </Stack>
-                      ) : (
-                        <Typography variant="caption" color="text.secondary">—</Typography>
-                      )}
+                        <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap sx={{ maxWidth: 220 }}>{row.softwares.map((sw, idx) => <Chip key={idx} label={sw} size="small" sx={{ fontSize: '0.72rem', height: 20 }} />)}</Stack>
+                      ) : <Typography variant="caption" color="text.secondary">—</Typography>}
                     </TableCell>
                     <TableCell sx={{ display: { xs: 'none', sm: 'table-cell' } }}>{formatDate(row.admission_date)}</TableCell>
                     <TableCell>
                       <Stack spacing={0.5} alignItems="flex-start">
-                        <Chip
-                          size="small"
-                          label={row.status === 'ACTIVE' ? 'Active' : 'Inactive'}
-                          color={row.status === 'ACTIVE' ? 'success' : 'default'}
-                        />
-                        {row.admission_status === 'CANCELLED' && (
-                          <Chip size="small" color="error" variant="outlined" label="Admission cancelled" />
-                        )}
+                        <Chip size="small" label={row.status === 'ACTIVE' ? 'Active' : 'Inactive'} color={row.status === 'ACTIVE' ? 'success' : 'default'} />
+                        {row.admission_status === 'CANCELLED' && <Chip size="small" color="error" variant="outlined" label="Admission cancelled" />}
                       </Stack>
                     </TableCell>
                     <TableCell align="right">
                       <Stack direction="row" spacing={0.5} justifyContent="flex-end">
-                        <Tooltip title="View profile">
-                          <IconButton size="small" onClick={(e) => { e.stopPropagation(); setSelectedRow(row); }}>
-                            <Visibility fontSize="small" />
-                          </IconButton>
-                        </Tooltip>
-                        {canManageAdmissions && canCancelAdmission(row) && (
-                          <Tooltip title="Cancel admission">
-                            <IconButton
-                              size="small"
-                              color="warning"
-                              onClick={(e) => { e.stopPropagation(); setCancelTarget(row); setCancelReason(''); }}
-                            >
-                              <Block fontSize="small" />
-                            </IconButton>
-                          </Tooltip>
-                        )}
-                        {canManageAdmissions && canDeleteStudent(row) && (
-                          <Tooltip title="Remove cancelled-admission student">
-                            <IconButton
-                              size="small"
-                              color="error"
-                              onClick={(e) => { e.stopPropagation(); setDeleteTarget(row); setDeleteReason(''); }}
-                            >
-                              <DeleteOutline fontSize="small" />
-                            </IconButton>
-                          </Tooltip>
-                        )}
+                        <Tooltip title="View profile"><IconButton size="small" onClick={(e) => { e.stopPropagation(); setSelectedRow(row); }}><Visibility fontSize="small" /></IconButton></Tooltip>
+                        {canManageAdmissions && canCancelAdmission(row) && (<Tooltip title="Cancel admission"><IconButton size="small" color="warning" onClick={(e) => { e.stopPropagation(); setCancelTarget(row); setCancelReason(''); }}><Block fontSize="small" /></IconButton></Tooltip>)}
+                        {canManageAdmissions && canDeleteStudent(row) && (<Tooltip title="Remove cancelled-admission student"><IconButton size="small" color="error" onClick={(e) => { e.stopPropagation(); setDeleteTarget(row); setDeleteReason(''); }}><DeleteOutline fontSize="small" /></IconButton></Tooltip>)}
                       </Stack>
                     </TableCell>
                   </TableRow>
@@ -495,14 +421,10 @@ export const StudentsPage = () => {
             </Table>
           </TableContainer>
         )}
-        {!loading && filteredRows.length > 0 && (
+        {!loading && totalCount > 0 && (
           <TablePagination
-            component="div"
-            count={filteredRows.length}
-            page={page}
-            onPageChange={(_, p) => setPage(p)}
-            rowsPerPage={rowsPerPage}
-            onRowsPerPageChange={(e) => { setRowsPerPage(parseInt(e.target.value, 10)); setPage(0); }}
+            component="div" count={totalCount} page={page} onPageChange={(_, p) => setPage(p)}
+            rowsPerPage={rowsPerPage} onRowsPerPageChange={(e) => { setRowsPerPage(parseInt(e.target.value, 10)); setPage(0); }}
             rowsPerPageOptions={[10, 25, 50, 100]}
           />
         )}
@@ -515,39 +437,21 @@ export const StudentsPage = () => {
         branches={branches}
         courses={courses}
         batches={batches}
-        defaultBranchId={user?.branch || ''}
+        defaultBranchId={isSuperAdmin ? (selectedBranchId || '') : (user?.branch || '')}
       />
 
-      <StudentProfileDialog
-        open={Boolean(selectedRow)}
-        row={selectedRow}
-        onClose={() => setSelectedRow(null)}
-        onUpdated={fetchData}
-      />
+      <StudentProfileDialog open={Boolean(selectedRow)} row={selectedRow} onClose={() => setSelectedRow(null)} onUpdated={fetchData} />
 
       {/* Cancel admission confirmation */}
       <Dialog open={Boolean(cancelTarget)} onClose={() => !actionBusy && setCancelTarget(null)} maxWidth="xs" fullWidth>
         <DialogTitle sx={{ fontWeight: 800 }}>Cancel admission?</DialogTitle>
         <DialogContent>
-          <Typography variant="body2" sx={{ mb: 2 }}>
-            Cancel admission for <strong>{cancelTarget?.full_name}</strong>? They will no longer count as
-            active/enrolled. Records and history are retained. A cancelled-admission student with no live
-            enrolment can then be removed from active views.
-          </Typography>
-          <TextField
-            fullWidth
-            multiline
-            minRows={2}
-            label="Cancellation reason (optional)"
-            value={cancelReason}
-            onChange={(e) => setCancelReason(e.target.value)}
-          />
+          <Typography variant="body2" sx={{ mb: 2 }}>Cancel admission for <strong>{cancelTarget?.full_name}</strong>? They will no longer count as active/enrolled. Records and history are retained. A cancelled-admission student with no live enrolment can then be removed from active views.</Typography>
+          <TextField fullWidth multiline minRows={2} label="Cancellation reason (optional)" value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} />
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setCancelTarget(null)} disabled={actionBusy}>Keep student</Button>
-          <Button variant="contained" color="warning" onClick={handleCancelAdmission} disabled={actionBusy}>
-            {actionBusy ? 'Cancelling…' : 'Cancel admission'}
-          </Button>
+          <Button variant="contained" color="warning" onClick={handleCancelAdmission} disabled={actionBusy}>{actionBusy ? 'Cancelling…' : 'Cancel admission'}</Button>
         </DialogActions>
       </Dialog>
 
@@ -555,42 +459,18 @@ export const StudentsPage = () => {
       <Dialog open={Boolean(deleteTarget)} onClose={() => !actionBusy && setDeleteTarget(null)} maxWidth="xs" fullWidth>
         <DialogTitle sx={{ fontWeight: 800 }}>Remove student?</DialogTitle>
         <DialogContent>
-          <Typography variant="body2" sx={{ mb: 1 }}>
-            Remove <strong>{deleteTarget?.full_name}</strong> from active views? Only eligible cancelled-admission
-            records can be removed. The student is not permanently erased - history, related records and the
-            audit trail are retained.
-          </Typography>
-          {deleteTarget?.cancellation_reason && (
-            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}>
-              Cancellation reason: {deleteTarget.cancellation_reason}
-            </Typography>
-          )}
-          <TextField
-            fullWidth
-            multiline
-            minRows={2}
-            label="Deletion reason (optional)"
-            value={deleteReason}
-            onChange={(e) => setDeleteReason(e.target.value)}
-          />
+          <Typography variant="body2" sx={{ mb: 1 }}>Remove <strong>{deleteTarget?.full_name}</strong> from active views? Only eligible cancelled-admission records can be removed. The student is not permanently erased - history, related records and the audit trail are retained.</Typography>
+          {deleteTarget?.cancellation_reason && <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}>Cancellation reason: {deleteTarget.cancellation_reason}</Typography>}
+          <TextField fullWidth multiline minRows={2} label="Deletion reason (optional)" value={deleteReason} onChange={(e) => setDeleteReason(e.target.value)} />
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setDeleteTarget(null)} disabled={actionBusy}>Keep student</Button>
-          <Button variant="contained" color="error" onClick={handleDeleteStudent} disabled={actionBusy}>
-            {actionBusy ? 'Removing…' : 'Remove student'}
-          </Button>
+          <Button variant="contained" color="error" onClick={handleDeleteStudent} disabled={actionBusy}>{actionBusy ? 'Removing…' : 'Remove student'}</Button>
         </DialogActions>
       </Dialog>
 
-      <Snackbar
-        open={toast.open}
-        autoHideDuration={5000}
-        onClose={() => setToast({ ...toast, open: false })}
-        anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
-      >
-        <Alert onClose={() => setToast({ ...toast, open: false })} severity={toast.severity} sx={{ width: '100%' }}>
-          {toast.message}
-        </Alert>
+      <Snackbar open={toast.open} autoHideDuration={5000} onClose={() => setToast({ ...toast, open: false })} anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}>
+        <Alert onClose={() => setToast({ ...toast, open: false })} severity={toast.severity} sx={{ width: '100%' }}>{toast.message}</Alert>
       </Snackbar>
     </Box>
   );

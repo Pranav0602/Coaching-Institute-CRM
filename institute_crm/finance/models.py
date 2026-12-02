@@ -25,6 +25,13 @@ class FeeDiscount(BaseModel):
 class StudentFeePlan(BaseModel):
     """Per-student, customized installment plan (the fee-plan model).
 
+    Optional ``installment_duration`` records the duration interval used to
+    auto-compute subsequent due dates (``MONTHLY``, ``ONE_AND_HALF_MONTHS``,
+    ``TWO_MONTHS``, ``THREE_MONTHS``); nullable for legacy plans. ``down_payment``
+    records any upfront payment; the matching ``Payment`` + ``Receipt`` are
+    created atomically, and scheduled installments total ``total_amount -
+    down_payment``.
+
     A plan pins the *billed* total for one student and the number of installments;
     the actual per-installment dates/amounts live on :class:`Installment` rows
     linked by ``Installment.fee_plan``. A per-student plan is created at admission
@@ -47,9 +54,29 @@ class StudentFeePlan(BaseModel):
         (SOURCE_LEAD_CONVERSION, 'Lead conversion'),
     ]
 
+    #: Duration interval used to auto-compute subsequent installment due dates.
+    DURATION_MONTHLY = 'MONTHLY'
+    DURATION_ONE_AND_HALF_MONTHS = 'ONE_AND_HALF_MONTHS'
+    DURATION_TWO_MONTHS = 'TWO_MONTHS'
+    DURATION_THREE_MONTHS = 'THREE_MONTHS'
+
+    INSTALLMENT_DURATION_CHOICES = [
+        (DURATION_MONTHLY, 'Monthly'),
+        (DURATION_ONE_AND_HALF_MONTHS, '1.5 Months'),
+        (DURATION_TWO_MONTHS, '2 Months'),
+        (DURATION_THREE_MONTHS, '3 Months'),
+    ]
+
     student = models.ForeignKey(User, on_delete=models.CASCADE, related_name='fee_plans')
     total_amount = models.DecimalField(max_digits=10, decimal_places=2, default=0)
     num_installments = models.PositiveIntegerField(default=1)
+    #: Duration interval for auto due-date computation; nullable for legacy plans.
+    installment_duration = models.CharField(
+        max_length=30, choices=INSTALLMENT_DURATION_CHOICES, null=True, blank=True,
+    )
+    #: Upfront payment recorded atomically with the plan; scheduled installments
+    #: total ``total_amount - down_payment``. Never double-counted in totals.
+    down_payment = models.DecimalField(max_digits=10, decimal_places=2, default=0)
     fee_structure = models.ForeignKey(
         FeeStructure, on_delete=models.SET_NULL, null=True, blank=True, related_name='student_fee_plans',
     )

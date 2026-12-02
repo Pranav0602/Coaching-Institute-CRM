@@ -375,9 +375,15 @@ class UserViewSet(viewsets.ModelViewSet):
         raw_branch_ids = params.get("branch_ids")
         if raw_branch_ids and raw_branch_ids not in branch_ids:
             branch_ids.append(raw_branch_ids)
+        roles_params = params.getlist("roles") + params.getlist("roles[]")
+        raw_roles = params.get("roles")
+        if raw_roles and raw_roles not in roles_params:
+            roles_params.append(raw_roles)
         return UserService.filter_users(
             self.request.user,
             role=params.get("role"),
+            roles=roles_params,
+            staff_only=_bool_param(params.get("staff_only")) or False,
             branch_id=params.get("branch_id"),
             branch_ids=branch_ids,
             search=self.request.query_params.get("search"),

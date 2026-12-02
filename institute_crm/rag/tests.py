@@ -108,3 +108,30 @@ class CounselorSyllabusAccessTests(TestCase):
         self.assertEqual(res.status_code, 200)
         payload = res.data.get('data', res.data) if isinstance(res.data, dict) else res.data
         self.assertIn('content', payload)
+
+
+class RagStatsBranchScopingTests(TestCase):
+    """RagStatsView supports optional branch_id narrowing."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.role = Role.objects.create(code=Role.SUPER_ADMIN, name='Super Admin')
+        self.admin = User.objects.create_user(username='super', password='pw', role=self.role)
+        self.client.force_authenticate(user=self.admin)
+        self.branch_a = Branch.objects.create(code='A', name='A', city='X', address='A', phone='1', email='a@x.com')
+        self.branch_b = Branch.objects.create(code='B', name='B', city='X', address='A', phone='1', email='b@x.com')
+        KnowledgeDocument.objects.create(title='A doc', content='x', branch=self.branch_a, is_published=True)
+        KnowledgeDocument.objects.create(title='B doc', content='x', branch=self.branch_b, is_published=True)
+        KnowledgeDocument.objects.create(title='Global doc', content='x', branch=None, is_published=True)
+
+    def test_branch_id_narrows_stats(self):
+        res = self.client.get('/api/v1/rag/stats/', {'branch_id': str(self.branch_a.pk)})
+        self.assertEqual(res.status_code, 200, res.data)
+        data = res.data.get('data', res.data)
+        # branch-scoped + institute-wide docs; never another branch
+        self.assertEqual(data['documents_count'], 2)
+
+    def test_no_branch_counts_all(self):
+        res = self.client.get('/api/v1/rag/stats/')
+        data = res.data.get('data', res.data)
+        self.assertEqual(data['documents_count'], 3)

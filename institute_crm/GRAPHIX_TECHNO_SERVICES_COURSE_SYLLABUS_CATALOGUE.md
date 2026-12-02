@@ -1,4 +1,4 @@
-# Graphix Techno Services - Master Course Syllabus & Curriculum Catalogue
+/# Graphix Techno Services - Master Course Syllabus & Curriculum Catalogue
 
 > **Authorized Central Government CAD/CAM/CAE Training Institute**
 > Certified under ISO 9001:2015 & BECIL (Govt. of India Enterprise under Ministry of Information & Broadcasting)

@@ -8,6 +8,7 @@ import { Add, DeleteOutline, PersonOff, Refresh } from '@mui/icons-material';
 import api from '../services/api';
 import { unwrapList } from '../services/api';
 import { useAuth, ROLES } from '../context/AuthContext';
+import { useBranch } from '../context/BranchContext';
 import { TeacherAssignmentsPanel } from '../components/teachers/TeacherAssignmentsPanel';
 import { STAFF_ROLES, filterStaffMembers, roleLabel } from '../components/teachers/staffFilters';
 
@@ -25,7 +26,11 @@ const errorMessage = (error) => {
 
 export const TeachersPage = () => {
   const { user } = useAuth();
-  const isSuperAdmin = user?.role_code === ROLES.SUPER_ADMIN;
+  // SuperAdmin detection: use useBranch().isSuperAdmin (matching activeRole),
+  // not user?.role_code.
+  const branchCtx = useBranch() || {};
+  const { selectedBranchId, branches: ctxBranches } = branchCtx;
+  const isSuperAdmin = branchCtx.isSuperAdmin ?? false;
   const canManage = [ROLES.SUPER_ADMIN, ROLES.BRANCH_ADMIN].includes(user?.role_code);
 
   const [staff, setStaff] = useState([]);
@@ -40,23 +45,36 @@ export const TeachersPage = () => {
   const [page, setPage] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(25);
 
-  // Staff filters. Branch is a list (multi for Super Admin); rest are server + client safe.
+  // Staff filters. Branch scope: Super Admin uses the single top-nav selection
+  // (no per-page branch filter); other roles keep their own handling.
   const [filters, setFilters] = useState(emptyFilters);
 
-  const selectedBranches = Array.isArray(filters.branch) ? filters.branch : (filters.branch ? [filters.branch] : []);
+  const selectedBranches = isSuperAdmin
+    ? (selectedBranchId ? [selectedBranchId] : [])
+    : (Array.isArray(filters.branch) ? filters.branch : (filters.branch ? [filters.branch] : []));
   const branchKey = selectedBranches.join(',');
 
   const requestSeq = React.useRef(0);
   const loadStaff = useCallback(async () => {
     const seq = ++requestSeq.current;
+    // Super admins are always branch-scoped; never fetch/show all branches at once.
+    if (isSuperAdmin && !selectedBranchId) {
+      setStaff([]);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       const params = {};
       if (selectedBranches.length === 1) params.branch_id = selectedBranches[0];
       else if (selectedBranches.length > 1) params.branch_ids = selectedBranches;
-      // Reuse the /accounts/users/ filters; combined server-side. Staff scope re-applied below.
+      // Server-side staff-role filtering: no full roster (no STUDENT) download.
       // `search` is applied client-side so typing doesn't trigger a fetch per keystroke.
       if (filters.role) params.role = filters.role;
+      else {
+        params.staff_only = true;
+        params.roles = STAFF_ROLES.join(',');
+      }
       if (filters.status === 'ACTIVE') params.is_active = true;
       else if (filters.status === 'INACTIVE') params.is_active = false;
       const [usersResponse, rolesResponse, branchesResponse] = await Promise.all([
@@ -69,7 +87,7 @@ export const TeachersPage = () => {
       const allRoles = responseData(rolesResponse);
       setStaff((Array.isArray(users) ? users : users.results || []).filter((u) => STAFF_ROLES.includes(u.role_code)));
       setRoles((Array.isArray(allRoles) ? allRoles : allRoles.results || []).filter((role) => STAFF_ROLES.includes(role.code)));
-      setBranches(unwrapList(branchesResponse));
+      setBranches(unwrapList(branchesResponse).length ? unwrapList(branchesResponse) : (ctxBranches || []));
     } catch (error) {
       if (seq !== requestSeq.current) return;
       setToast({ open: true, message: errorMessage(error), severity: 'error' });
@@ -77,7 +95,7 @@ export const TeachersPage = () => {
       if (seq === requestSeq.current) setLoading(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [branchKey, filters.role, filters.status]);
+  }, [branchKey, filters.role, filters.status, isSuperAdmin, selectedBranchId]);
 
   useEffect(() => { loadStaff(); }, [loadStaff]);
 
@@ -92,6 +110,14 @@ export const TeachersPage = () => {
 
   const updateForm = (field) => (event) => setForm((current) => ({ ...current, [field]: event.target.value }));
   const closeAddDialog = () => { if (!saving) { setAddOpen(false); setForm(emptyForm); } };
+
+  // Default the Add Staff dialog's branch to the selected branch (SuperAdmin)
+  // or the user's own branch; reset when opening.
+  const openAddDialog = () => {
+    const defaultBranch = isSuperAdmin ? (selectedBranchId || '') : (user?.branch || '');
+    setForm({ ...emptyForm, branch: defaultBranch });
+    setAddOpen(true);
+  };
 
   const addStaff = async () => {
     if (!form.first_name || !form.last_name || !form.username || !form.email || !form.role || !form.password) {
@@ -138,20 +164,21 @@ export const TeachersPage = () => {
   return <Box>
     <Box sx={{ mb: 3, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 2, flexWrap: 'wrap' }}>
       <Box><Typography variant="h4" sx={{ fontWeight: 800 }}>{title}</Typography><Typography color="text.secondary">{subtitle}</Typography></Box>
-      <Stack direction="row" spacing={1}><Button variant="outlined" startIcon={<Refresh />} onClick={loadStaff} disabled={loading}>Refresh</Button><Button variant="contained" startIcon={<Add />} onClick={() => setAddOpen(true)} disabled={!canManage}>Add staff member</Button></Stack>
+      <Stack direction="row" spacing={1}><Button variant="outlined" startIcon={<Refresh />} onClick={loadStaff} disabled={loading}>Refresh</Button><Button variant="contained" startIcon={<Add />} onClick={openAddDialog} disabled={!canManage}>Add staff member</Button></Stack>
     </Box>
 
     {/* Staff filters */}
     <Paper sx={{ p: 2, mb: 2, borderRadius: 3 }}>
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ flexWrap: 'wrap' }}>
         <TextField fullWidth size="small" label="Search name, email, phone, role or branch" value={filters.search} onChange={(e) => updateFilter('search', e.target.value)} sx={{ minWidth: 220 }} />
+        {/* Super Admins use the single top-nav branch selection; no per-page branch filter. */}
+        {!isSuperAdmin && (
         <TextField
           select
           size="small"
           label="Branch"
           value={selectedBranches}
           SelectProps={{
-            multiple: isSuperAdmin,
             renderValue: (selected) => {
               const sel = Array.isArray(selected) ? selected : [selected];
               if (!sel.length) return 'All branches';
@@ -161,12 +188,13 @@ export const TeachersPage = () => {
           onChange={(e) => {
             const value = e.target.value;
             const list = typeof value === 'string' ? value.split(',') : value;
-            updateFilter('branch', isSuperAdmin ? list : list.slice(0, 1));
+            updateFilter('branch', list.slice(0, 1));
           }}
           sx={{ minWidth: 200 }}
         >
           {branches.map((b) => <MenuItem key={b.id} value={b.id}>{b.name}</MenuItem>)}
         </TextField>
+        )}
         <TextField select size="small" label="Staff role" value={filters.role} onChange={(e) => updateFilter('role', e.target.value)} sx={{ minWidth: 180 }}>
           <MenuItem value="">All roles</MenuItem>
           {(roles.length ? roles.map((r) => r.code) : STAFF_ROLES).map((code) => <MenuItem key={code} value={code}>{roleLabel(code)}</MenuItem>)}

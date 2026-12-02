@@ -163,13 +163,23 @@ class StudentProfile(BaseModel):
 
         A live enrolment is one whose status is ACTIVE or PENDING; DROPPED and
         COMPLETED enrolments are history and do not block lifecycle changes.
+
+        Computed from the already-prefetched ``user.enrolments`` cache when
+        available (``prefetch_related('user__enrolments')``), checking
+        ``not is_deleted and status in (ACTIVE, PENDING)`` in Python rather
+        than issuing a per-row ``.filter(...).exists()`` query that bypasses
+        the prefetch cache.
         """
         try:
-            return self.user.enrolments.filter(
-                is_deleted=False, status__in=('ACTIVE', 'PENDING'),
-            ).exists()
+            enrolments = self.user.enrolments.all()
         except Exception:
             return False
+        for enrolment in enrolments:
+            if getattr(enrolment, 'is_deleted', False):
+                continue
+            if enrolment.status in ('ACTIVE', 'PENDING'):
+                return True
+        return False
 
     @property
     def is_enrolled(self) -> bool:

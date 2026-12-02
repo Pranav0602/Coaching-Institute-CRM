@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Box, Button, Card, Chip, Table, TableHead, TableBody, TableRow, TableCell, Typography,
 } from '@mui/material';
@@ -6,6 +6,7 @@ import { Visibility } from '@mui/icons-material';
 import { PageHeader, MetricCards } from './PageLayout';
 import { AddRecordModal } from '../components/modals/AddRecordModal';
 import { SyllabusViewerDrawer } from '../components/syllabus/SyllabusViewerDrawer';
+import { useBranch } from '../context/BranchContext';
 import api, { unwrapList } from '../services/api';
 
 export const CoursesPage = () => {
@@ -20,30 +21,50 @@ export const CoursesPage = () => {
   const [syllabus, setSyllabus] = useState(null);
   const [syllabusLoading, setSyllabusLoading] = useState(false);
 
+  // Branch scope comes solely from the top-nav selection; no per-section branch filter.
+  const { selectedBranchId, isSuperAdmin } = useBranch() || {};
+  // Monotonic request id: a slower response for a previously selected branch
+  // can never overwrite the currently selected branch.
+  const requestSeq = useRef(0);
+
   const fetchCourses = useCallback(() => {
+    // Super admins are always branch-scoped; never fetch/show all branches at once.
+    if (isSuperAdmin && !selectedBranchId) { requestSeq.current += 1; setCourses([]); setSummary([]); setLoading(false); return; }
+    const seq = ++requestSeq.current;
     setLoading(true);
     setError(null);
     setErrorDetail('');
+    const branchParams = selectedBranchId ? { branch_id: selectedBranchId } : {};
     Promise.all([
-      api.get('/academics/courses/'),
-      api.get('/academics/courses/summary/').catch(() => ({ data: [] })),
+      api.get('/academics/courses/', { params: branchParams }),
+      api.get('/academics/courses/summary/', { params: branchParams }).catch(() => ({ data: [] })),
     ])
       .then(([courseRes, summaryRes]) => {
+        if (seq !== requestSeq.current) return;
         setCourses(unwrapList(courseRes));
         setSummary(unwrapList(summaryRes));
       })
       .catch((err) => {
+        if (seq !== requestSeq.current) return;
         setCourses([]);
         setSummary([]);
         setError(err?.detail || 'Could not load courses.');
         setErrorDetail(err?.message || err?.errors?.detail || '');
       })
-      .finally(() => setLoading(false));
-  }, []);
+      .finally(() => { if (seq === requestSeq.current) setLoading(false); });
+  }, [selectedBranchId, isSuperAdmin]);
 
   useEffect(() => {
     fetchCourses();
   }, [fetchCourses]);
+
+  // clear/refresh syllabus drawer state when the selected branch changes
+  useEffect(() => {
+    setDrawerOpen(false);
+    setSelectedCourse(null);
+    setSyllabus(null);
+    setSyllabusLoading(false);
+  }, [selectedBranchId]);
 
   // summary rows are keyed by course and carry batch/enrolment counts
   const summaryFor = (courseId) =>

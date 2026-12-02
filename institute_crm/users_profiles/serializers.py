@@ -83,6 +83,10 @@ class StudentProfileSerializer(serializers.ModelSerializer):
     softwares = serializers.SerializerMethodField()
     guardian = serializers.SerializerMethodField()
 
+    # ---- branch -------------------------------------------------------------
+    # Branch UUID: user.branch_id when set, else batch.branch_id; null when none.
+    branch = serializers.SerializerMethodField()
+
     # ---- admission lifecycle --------------------------------------------
     admission_status = serializers.CharField(read_only=True)
     cancellation_reason = serializers.CharField(read_only=True)
@@ -120,7 +124,7 @@ class StudentProfileSerializer(serializers.ModelSerializer):
             'source_course_label', 'source_softwares', 'batch', 'batch_name',
             'batch_code', 'documents_url', 'qr_payload',
             'guardian_name', 'guardian_phone', 'guardian_relationship', 'guardian',
-            'branch_name', 'branch_code', 'student_name', 'phone', 'mobile',
+            'branch', 'branch_name', 'branch_code', 'student_name', 'phone', 'mobile',
             'course_title', 'softwares',
             'agreed_fee', 'fee_notes',
             'completed_batches', 'pending_batches', 'ongoing_batch',
@@ -131,7 +135,7 @@ class StudentProfileSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = [
             'id', 'reg_no', 'enrollment_number', 'user', 'user_detail', 'qr_payload',
-            'branch_name', 'branch_code', 'student_name', 'phone', 'mobile',
+            'branch', 'branch_name', 'branch_code', 'student_name', 'phone', 'mobile',
             'course_code', 'course_title', 'batch_name', 'batch_code', 'softwares',
             'guardian', 'completed_batches', 'pending_batches', 'ongoing_batch',
             'total_paid', 'fees_paid', 'pending_balance', 'outstanding_balance',
@@ -157,6 +161,17 @@ class StudentProfileSerializer(serializers.ModelSerializer):
             return user_branch
         if obj.batch is not None:
             return getattr(obj.batch, 'branch', None)
+        return None
+
+    def get_branch(self, obj) -> str | None:
+        """Branch UUID: user.branch_id when set, else batch.branch_id."""
+        user_branch_id = getattr(obj.user, 'branch_id', None)
+        if user_branch_id:
+            return str(user_branch_id)
+        if obj.batch_id or getattr(obj, 'batch', None) is not None:
+            batch_branch_id = getattr(obj.batch, 'branch_id', None)
+            if batch_branch_id:
+                return str(batch_branch_id)
         return None
 
     def get_branch_name(self, obj) -> str | None:
@@ -232,11 +247,16 @@ class StudentProfileSerializer(serializers.ModelSerializer):
 
     # -- fee helpers ---------------------------------------------------------
     def _fee_summary(self, obj):
+        # Per-object cache, then bulk-injected map (list views), then single.
         cached = getattr(obj, '_fee_summary_cache', None)
         if cached is None:
-            from finance.services.finance_service import FinanceService
+            bulk = self.context.get('fee_summaries') if hasattr(self, 'context') else None
+            if bulk:
+                cached = bulk.get(str(obj.user_id)) or bulk.get(str(getattr(obj.user, 'pk', '')))
+            if cached is None:
+                from finance.services.finance_service import FinanceService
 
-            cached = FinanceService.student_fee_summary(obj.user)
+                cached = FinanceService.student_fee_summary(obj.user)
             obj._fee_summary_cache = cached
         return cached
 
