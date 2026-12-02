@@ -17,8 +17,15 @@ class ErrorBoundary extends Component {
     console.error("Unhandled application error:", error, errorInfo);
   }
 
-  handleReset = () => {
+  handleRetry = () => {
     this.setState({ hasError: false });
+  };
+
+  handleHome = () => {
+    window.location.assign('/');
+  };
+
+  handleReset = () => {
     try {
       window.localStorage.clear();
     } catch { }
@@ -43,10 +50,12 @@ class ErrorBoundary extends Component {
           }}
         >
           <p style={{ margin: 0 }}>
-            Session expired or something went wrong —{" "}
+            Something went wrong while displaying this page.
+          </p>
+          <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: "12px" }}>
             <button
               type="button"
-              onClick={this.handleReset}
+              onClick={this.handleRetry}
               style={{
                 background: "none",
                 border: "none",
@@ -57,9 +66,15 @@ class ErrorBoundary extends Component {
                 font: "inherit",
               }}
             >
-              Click here to reset
+              Try again
             </button>
-          </p>
+            <button type="button" onClick={this.handleHome}>
+              Go to home
+            </button>
+            <button type="button" onClick={this.handleReset}>
+              Clear local data and reload
+            </button>
+          </div>
         </div>
       );
     }

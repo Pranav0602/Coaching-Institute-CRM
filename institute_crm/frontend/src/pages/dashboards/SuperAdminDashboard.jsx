@@ -12,6 +12,7 @@ import {
 import api, { unwrapData } from '../../services/api';
 import { useBranch } from '../../context/BranchContext';
 import { Alert } from '@mui/material';
+import { Link } from 'react-router-dom';
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, BarElement, Title, Tooltip, Legend);
 
@@ -255,7 +256,7 @@ export const SuperAdminDashboard = () => {
               Timeline, attendance, assignments and exam health{selectedBranch ? ` for ${selectedBranch.name}` : ''}.
             </Typography>
           </Box>
-          <Button variant="contained" href="/batches">Open Batches Progress</Button>
+          <Button variant="contained" component={Link} to="/batches">Open Batches Progress</Button>
         </Box>
       </Card>
 

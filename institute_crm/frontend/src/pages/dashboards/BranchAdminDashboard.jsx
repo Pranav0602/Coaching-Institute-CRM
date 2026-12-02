@@ -6,6 +6,7 @@ import {
 import { School, People, EventNote, AttachMoney, Refresh, HowToReg } from '@mui/icons-material';
 import api, { unwrapList } from '../../services/api';
 import { Alert } from '@mui/material';
+import { Link } from 'react-router-dom';
 
 export const BranchAdminDashboard = () => {
   const [students, setStudents] = useState([]);
@@ -152,9 +153,9 @@ export const BranchAdminDashboard = () => {
             <Typography variant="body2" color="text.secondary">Monitor timeline, faculty coverage, at-risk students, assignments and exams.</Typography>
           </Box>
           <Stack direction="row" spacing={1}>
-            <Button variant="contained" href="/batches">Open Batches Progress</Button>
-            <Button variant="outlined" href="/assignments">Assignments</Button>
-            <Button variant="outlined" href="/exams">Exams</Button>
+            <Button variant="contained" component={Link} to="/batches">Open Batches Progress</Button>
+            <Button variant="outlined" component={Link} to="/assignments">Assignments</Button>
+            <Button variant="outlined" component={Link} to="/exams">Exams</Button>
           </Stack>
         </Box>
       </Card>

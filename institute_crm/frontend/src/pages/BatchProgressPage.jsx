@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState, useCallback } from 'react';
+import React, { useEffect, useMemo, useState, useCallback, useRef } from 'react';
 import {
   Alert, Box, Button, Card, CardContent, Chip, CircularProgress, Dialog,
   DialogActions, DialogContent, DialogTitle, Drawer, Grid, LinearProgress,
@@ -11,6 +11,8 @@ import api, { unwrapList, unwrapData } from '../services/api';
 
 const listOf = (res) => unwrapList(res);
 const dataOf = (res) => unwrapData(res);
+const objectOf = (value) => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+const arrayOf = (value) => Array.isArray(value) ? value.filter((item) => item && typeof item === 'object') : [];
 const fmtPct = (v) => (v === null || v === undefined ? '—' : `${v}%`);
 const healthColor = (h) => (h === 'AT_RISK' ? 'error' : h === 'NEEDS_ATTENTION' ? 'warning' : 'success');
 const healthLabel = (h) => (h === 'AT_RISK' ? 'At Risk' : h === 'NEEDS_ATTENTION' ? 'Needs Attention' : 'On Track');
@@ -39,11 +41,34 @@ export const BatchProgressPage = () => {
 
   // Monotonic request id: no stale-branch overwrite on rapid switching.
   const requestSeq = useRef(0);
+  const detailRequestSeq = useRef(0);
+
+  // A branch switch should not leave the previous branch's list or drawer visible
+  // while the newly scoped requests are in flight.
+  useEffect(() => {
+    requestSeq.current += 1;
+    detailRequestSeq.current += 1;
+    setBatches([]);
+    setCourses([]);
+    setTeachers([]);
+    setSelected(null);
+    setDetail(null);
+    setAssignmentReport(null);
+    setExamReport(null);
+    setDetailLoading(false);
+    setAssignOpen(false);
+  }, [isSuperAdmin, selectedBranchId]);
 
   const loadAll = useCallback(async () => {
     const seq = ++requestSeq.current;
     // Super admins are always branch-scoped; never fetch/show all branches at once.
-    if (isSuperAdmin && !selectedBranchId) { setBatches([]); setLoading(false); return; }
+    if (isSuperAdmin && !selectedBranchId) {
+      setBatches([]);
+      setCourses([]);
+      setTeachers([]);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       const params = new URLSearchParams();
@@ -53,17 +78,18 @@ export const BatchProgressPage = () => {
       if (filters.search) params.set('search', filters.search);
       const qs = params.toString() ? `?${params.toString()}` : '';
       const courseParams = selectedBranchId ? { branch_id: selectedBranchId } : {};
-      const teacherParams = selectedBranchId ? `&branch_id=${selectedBranchId}` : '';
+      const teacherParams = new URLSearchParams({ role: 'TEACHER' });
+      if (selectedBranchId) teacherParams.set('branch_id', selectedBranchId);
       const [summaryRes, courseRes, teacherRes] = await Promise.all([
         api.get(`/academics/batches/progress-summary/${qs}`).catch(() => ({ data: [] })),
         api.get('/academics/courses/', { params: courseParams }).catch(() => ({ data: [] })),
-        api.get(`/accounts/users/?role=TEACHER${teacherParams}`).catch(() => ({ data: [] })),
+        api.get(`/accounts/users/?${teacherParams.toString()}`).catch(() => ({ data: [] })),
       ]);
       const summary = dataOf(summaryRes);
       if (seq !== requestSeq.current) return;
-      setBatches(Array.isArray(summary) ? summary : []);
-      setCourses(listOf(courseRes));
-      setTeachers(listOf(teacherRes));
+      setBatches(arrayOf(summary));
+      setCourses(arrayOf(listOf(courseRes)));
+      setTeachers(arrayOf(listOf(teacherRes)));
     } catch (e) {
       if (seq !== requestSeq.current) return;
       setToast({ open: true, message: 'Could not load batch progress.', severity: 'error' });
@@ -88,7 +114,11 @@ export const BatchProgressPage = () => {
   }, [batches]);
 
   const openDeepDive = async (batch) => {
+    const seq = ++detailRequestSeq.current;
     setSelected(batch);
+    setDetail(null);
+    setAssignmentReport(null);
+    setExamReport(null);
     setTab(0);
     setAssignmentIdx(0);
     setExamIdx(0);
@@ -99,18 +129,27 @@ export const BatchProgressPage = () => {
         api.get(`/assignments/assignments/batch-report/?batch_id=${batch.id}`).catch(() => null),
         api.get(`/assignments/exams/batch-report/?batch_id=${batch.id}`).catch(() => null),
       ]);
-      setDetail(dataOf(progressRes));
-      setAssignmentReport(assignRes ? dataOf(assignRes) : null);
-      setExamReport(examRes ? dataOf(examRes) : null);
+      if (seq !== detailRequestSeq.current) return;
+      setDetail(objectOf(dataOf(progressRes)));
+      setAssignmentReport(assignRes ? objectOf(dataOf(assignRes)) : null);
+      setExamReport(examRes ? objectOf(dataOf(examRes)) : null);
     } catch (e) {
-      setToast({ open: true, message: 'Could not load batch detail.', severity: 'error' });
+      if (seq === detailRequestSeq.current) {
+        setToast({ open: true, message: 'Could not load batch detail.', severity: 'error' });
+      }
     } finally {
-      setDetailLoading(false);
+      if (seq === detailRequestSeq.current) setDetailLoading(false);
     }
   };
 
+  const closeDeepDive = () => {
+    detailRequestSeq.current += 1;
+    setSelected(null);
+    setDetail(null);
+  };
+
   const openAssign = () => {
-    setAssignIds((detail?.teachers || []).map((t) => t.id));
+    setAssignIds(detailTeachers.map((t) => t.id).filter((id) => id !== null && id !== undefined));
     setAssignOpen(true);
   };
 
@@ -124,19 +163,30 @@ export const BatchProgressPage = () => {
       openDeepDive(selected);
       loadAll();
     } catch (e) {
-      setToast({ open: true, message: e?.detail || 'Could not assign teachers.', severity: 'error' });
+      const message = typeof e?.detail === 'string' ? e.detail : 'Could not assign teachers.';
+      setToast({ open: true, message, severity: 'error' });
     } finally {
       setSaving(false);
     }
   };
 
   const students = useMemo(() => {
-    const list = detail?.students || [];
+    const list = arrayOf(detail?.students);
     return showAtRiskOnly ? list.filter((s) => s.health === 'AT_RISK') : list;
   }, [detail, showAtRiskOnly]);
 
   const currentAssignment = assignmentReport?.assignments?.[assignmentIdx];
   const currentExam = examReport?.exams?.[examIdx];
+  const timeline = objectOf(detail?.timeline);
+  const detailBatch = objectOf(detail?.batch);
+  const lectures = objectOf(detail?.lectures);
+  const attendance = objectOf(detail?.attendance);
+  const detailTeachers = arrayOf(detail?.teachers);
+  const assignments = arrayOf(assignmentReport?.assignments);
+  const exams = arrayOf(examReport?.exams);
+  const assignmentStudents = arrayOf(currentAssignment?.students);
+  const examStudents = arrayOf(currentExam?.students);
+  const detailStudents = arrayOf(detail?.students);
 
   return (
     <Box>
@@ -193,8 +243,8 @@ export const BatchProgressPage = () => {
                 </Box>
                 <Typography variant="body2" color="text.secondary">{b.code} · {b.course_title} · {b.branch_name}</Typography>
                 <Stack direction="row" spacing={1} sx={{ mt: 1, flexWrap: 'wrap' }}>
-                  {(b.teachers || []).map((t) => <Chip key={t.id} label={t.name} size="small" variant="outlined" />)}
-                  {(b.teachers || []).length === 0 && <Chip label="No teacher assigned" size="small" color="warning" />}
+                  {arrayOf(b.teachers).map((t) => <Chip key={t.id} label={t.name || 'Teacher'} size="small" variant="outlined" />)}
+                  {arrayOf(b.teachers).length === 0 && <Chip label="No teacher assigned" size="small" color="warning" />}
                 </Stack>
                 <Box sx={{ mt: 2 }}>
                   <Typography variant="caption" color="text.secondary">Timeline {b.timeline_pct ?? 0}%</Typography>
@@ -215,11 +265,11 @@ export const BatchProgressPage = () => {
       )}
       {!loading && batches.length === 0 && <Alert severity="info" sx={{ mt: 2 }}>No batches match the current filters.</Alert>}
 
-      <Drawer anchor="right" open={Boolean(selected)} onClose={() => setSelected(null)} PaperProps={{ sx: { width: { xs: '100%', md: 900 } } }}>
+      <Drawer anchor="right" open={Boolean(selected)} onClose={closeDeepDive} PaperProps={{ sx: { width: { xs: '100%', md: 900 } } }}>
         <Box sx={{ p: 3 }}>
           <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
             <Typography variant="h5" sx={{ fontWeight: 800 }}>{selected?.name} — Deep Dive</Typography>
-            <Button onClick={() => setSelected(null)}>Close</Button>
+            <Button onClick={closeDeepDive}>Close</Button>
           </Box>
           {detailLoading ? <Box sx={{ display: 'flex', justifyContent: 'center', py: 8 }}><CircularProgress /></Box> : detail && (
             <>
@@ -235,11 +285,11 @@ export const BatchProgressPage = () => {
                   <Grid container spacing={2}>
                     <Grid item xs={12} md={6}><Card sx={{ p: 2 }}>
                       <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>Timeline & Capacity</Typography>
-                      <Typography variant="body2">Status: {detail.timeline.status} · {detail.timeline.progress_pct}% elapsed</Typography>
-                      <Typography variant="body2">{detail.timeline.start_date} → {detail.timeline.end_date} ({detail.timeline.remaining_days} days left)</Typography>
-                      <Typography variant="body2">Enrolled: {detail.batch.enrolled_count}/{detail.batch.max_capacity} · Seats left: {detail.batch.seats_remaining}</Typography>
-                      <Typography variant="body2">Lectures: {detail.lectures.completed}/{detail.lectures.total} completed · {detail.lectures.cancelled} cancelled · Syllabus {detail.lectures.syllabus_progress_pct}%</Typography>
-                      <Typography variant="body2" sx={{ mt: 1 }}>Topics: {(detail.lectures.topics_taught || []).join(', ') || '—'}</Typography>
+                      <Typography variant="body2">Status: {timeline.status || '—'} · {timeline.progress_pct ?? '—'}% elapsed</Typography>
+                      <Typography variant="body2">{timeline.start_date || '—'} → {timeline.end_date || '—'} ({timeline.remaining_days ?? '—'} days left)</Typography>
+                      <Typography variant="body2">Enrolled: {detailBatch.enrolled_count ?? '—'}/{detailBatch.max_capacity ?? '—'} · Seats left: {detailBatch.seats_remaining ?? '—'}</Typography>
+                      <Typography variant="body2">Lectures: {lectures.completed ?? '—'}/{lectures.total ?? '—'} completed · {lectures.cancelled ?? '—'} cancelled · Syllabus {lectures.syllabus_progress_pct ?? '—'}%</Typography>
+                      <Typography variant="body2" sx={{ mt: 1 }}>Topics: {(Array.isArray(lectures.topics_taught) ? lectures.topics_taught.filter(Boolean) : []).join(', ') || '—'}</Typography>
                     </Card></Grid>
                     <Grid item xs={12} md={6}><Card sx={{ p: 2 }}>
                       <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -247,8 +297,8 @@ export const BatchProgressPage = () => {
                         <Button size="small" variant="outlined" onClick={openAssign}>+ Assign / Edit Teachers</Button>
                       </Box>
                       <Stack spacing={1} sx={{ mt: 1 }}>
-                        {(detail.teachers || []).map((t) => <Chip key={t.id} label={`${t.name} (${t.email})`} />)}
-                        {(detail.teachers || []).length === 0 && <Typography variant="body2" color="text.secondary">No teachers assigned yet.</Typography>}
+                        {detailTeachers.map((t) => <Chip key={t.id} label={`${t.name || 'Teacher'}${t.email ? ` (${t.email})` : ''}`} />)}
+                        {detailTeachers.length === 0 && <Typography variant="body2" color="text.secondary">No teachers assigned yet.</Typography>}
                       </Stack>
                     </Card></Grid>
                   </Grid>
@@ -284,18 +334,18 @@ export const BatchProgressPage = () => {
                   {!assignmentReport ? <Alert severity="info">No assignment data.</Alert> : (
                     <>
                       <TextField select fullWidth label="Assignment" value={assignmentIdx} onChange={(e) => setAssignmentIdx(Number(e.target.value))} sx={{ mb: 2 }}>
-                        {(assignmentReport.assignments || []).map((a, i) => <MenuItem key={a.id} value={i}>{a.title}</MenuItem>)}
+                        {assignments.map((a, i) => <MenuItem key={a.id ?? i} value={i}>{a.title || 'Assignment'}</MenuItem>)}
                       </TextField>
                       {currentAssignment && (
                         <>
                           <Typography variant="body2" sx={{ mb: 1 }}>
-                            Due {currentAssignment.due_date} · {currentAssignment.total_marks} marks · Submission {currentAssignment.submission_rate_pct}% · Pending review {currentAssignment.pending_evaluations}
+                            Due {currentAssignment.due_date || '—'} · {currentAssignment.total_marks ?? '—'} marks · Submission {currentAssignment.submission_rate_pct ?? '—'}% · Pending review {currentAssignment.pending_evaluations ?? '—'}
                           </Typography>
                           <Table size="small"><TableHead><TableRow>
                             <TableCell sx={{ fontWeight: 700 }}>Student</TableCell><TableCell sx={{ fontWeight: 700 }}>Status</TableCell>
                             <TableCell sx={{ fontWeight: 700 }}>File</TableCell><TableCell sx={{ fontWeight: 700 }}>Marks</TableCell><TableCell sx={{ fontWeight: 700 }}>Feedback</TableCell>
                           </TableRow></TableHead><TableBody>
-                            {(currentAssignment.students || []).map((s) => (
+                            {assignmentStudents.map((s) => (
                               <TableRow key={s.student_id}>
                                 <TableCell>{s.student_name}</TableCell>
                                 <TableCell><Chip size="small" label={`${s.status}${s.timeliness && s.timeliness !== s.status ? ` · ${s.timeliness}` : ''}`} color={s.status === 'SUBMITTED' ? 'success' : 'warning'} /></TableCell>
@@ -316,18 +366,18 @@ export const BatchProgressPage = () => {
                   {!examReport ? <Alert severity="info">No exam data.</Alert> : (
                     <>
                       <TextField select fullWidth label="Exam" value={examIdx} onChange={(e) => setExamIdx(Number(e.target.value))} sx={{ mb: 2 }}>
-                        {(examReport.exams || []).map((a, i) => <MenuItem key={a.id} value={i}>{a.title}</MenuItem>)}
+                        {exams.map((a, i) => <MenuItem key={a.id ?? i} value={i}>{a.title || 'Exam'}</MenuItem>)}
                       </TextField>
                       {currentExam && (
                         <>
                           <Typography variant="body2" sx={{ mb: 1 }}>
-                            {currentExam.exam_date} · Pass {currentExam.passing_marks}/{currentExam.total_marks} · Pass rate {fmtPct(currentExam.pass_rate_pct)} · Avg {fmtPct(currentExam.average_score_pct)}
+                            {currentExam.exam_date || '—'} · Pass {currentExam.passing_marks ?? '—'}/{currentExam.total_marks ?? '—'} · Pass rate {fmtPct(currentExam.pass_rate_pct)} · Avg {fmtPct(currentExam.average_score_pct)}
                           </Typography>
                           <Table size="small"><TableHead><TableRow>
                             <TableCell sx={{ fontWeight: 700 }}>Student</TableCell><TableCell sx={{ fontWeight: 700 }}>Marks</TableCell>
                             <TableCell sx={{ fontWeight: 700 }}>Grade</TableCell><TableCell sx={{ fontWeight: 700 }}>Result</TableCell><TableCell sx={{ fontWeight: 700 }}>Remarks</TableCell>
                           </TableRow></TableHead><TableBody>
-                            {(currentExam.students || []).map((s) => (
+                            {examStudents.map((s) => (
                               <TableRow key={s.student_id}>
                                 <TableCell>{s.student_name}</TableCell>
                                 <TableCell>{s.marks_obtained ?? 'Absent'} {s.percentage !== null && s.percentage !== undefined ? `(${s.percentage}%)` : ''}</TableCell>
@@ -339,7 +389,7 @@ export const BatchProgressPage = () => {
                           </TableBody></Table>
                         </>
                       )}
-                      <Typography variant="body2" sx={{ mt: 2 }}>Grade distribution: {JSON.stringify(examReport.grade_distribution)}</Typography>
+                      <Typography variant="body2" sx={{ mt: 2 }}>Grade distribution: {JSON.stringify(examReport.grade_distribution ?? {})}</Typography>
                     </>
                   )}
                 </Box>
@@ -347,13 +397,13 @@ export const BatchProgressPage = () => {
               {tab === 4 && (
                 <Box>
                   <Typography variant="body2" sx={{ mb: 1 }}>
-                    Overall {fmtPct(detail.attendance.overall_pct)} · Low attendance (&lt;75%): {detail.attendance.low_attendance_count}
+                    Overall {fmtPct(attendance.overall_pct)} · Low attendance (&lt;75%): {attendance.low_attendance_count ?? '—'}
                   </Typography>
                   <Table size="small"><TableHead><TableRow>
                     <TableCell sx={{ fontWeight: 700 }}>Student</TableCell><TableCell sx={{ fontWeight: 700 }}>Attendance</TableCell>
                     <TableCell sx={{ fontWeight: 700 }}>Health</TableCell>
                   </TableRow></TableHead><TableBody>
-                    {(detail.students || []).map((s) => (
+                    {detailStudents.map((s) => (
                       <TableRow key={s.student_id}>
                         <TableCell>{s.student_name}</TableCell>
                         <TableCell>{fmtPct(s.attendance_pct)}</TableCell>
