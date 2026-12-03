@@ -30,6 +30,8 @@ class BatchSummarySerializer(serializers.Serializer):
     enrolment_id = serializers.CharField()
     enrolment_status = serializers.CharField()
     enrolled_at = serializers.CharField(allow_null=True)
+    # SOFTWARES taught for this enrolment (canonical combined list).
+    softwares = serializers.ListField(child=serializers.CharField(), allow_null=True, required=False)
 
 
 class FeeSummarySerializer(serializers.Serializer):

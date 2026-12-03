@@ -66,6 +66,19 @@ export interface Course {
   subjects: Subject[];
   subject_count: number;
   batch_count: number;
+  // structured checkbox software (+ Mechanical domain) selection
+  /** Ordered selectable software labels; empty/omitted => legacy free-text softwares. */
+  software_options?: string[];
+  /** Softwares automatically included & locked/checked. */
+  mandatory_softwares?: string[];
+  /** Exact number of additional optional softwares to pick; null => no "Any N". */
+  selectable_software_count?: number | null;
+  /** Ordered selectable domains (Mechanical PGD); validated independently. */
+  domain_options?: string[];
+  /** Domains automatically included. */
+  mandatory_domains?: string[];
+  /** Exact number of domains to pick; null => no choice. */
+  selectable_domain_count?: number | null;
 }
 
 export interface Subject {
@@ -256,6 +269,8 @@ export interface StudentBatchSummary {
   enrolment_id: string | null;
   enrolment_status: string | null;
   enrolled_at: string | null;
+  /** SOFTWARES taught for this enrolment (canonical combined list). */
+  softwares?: string[];
 }
 
 export type EnrolmentStatus = 'ACTIVE' | 'PENDING' | 'COMPLETED' | 'DROPPED';

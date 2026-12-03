@@ -51,6 +51,14 @@ def _course_defaults(item: dict) -> dict:
         "duration_months": item["duration_months"],
         "total_fee": item["total_fee"],
         "field_of_engineering": item["field_of_engineering"],
+        # structured checkbox software (+ Mechanical domain) selection; safe
+        # defaults keep non-checkbox courses unchanged.
+        "software_options": list(item.get("software_options") or []),
+        "mandatory_softwares": list(item.get("mandatory_softwares") or []),
+        "selectable_software_count": item.get("selectable_software_count"),
+        "domain_options": list(item.get("domain_options") or []),
+        "mandatory_domains": list(item.get("mandatory_domains") or []),
+        "selectable_domain_count": item.get("selectable_domain_count"),
     }
 
 

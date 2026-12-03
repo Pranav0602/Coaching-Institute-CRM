@@ -609,6 +609,7 @@ export const StudentProfileDialog = ({ open, row, onClose, onUpdated, batches: b
         batches={batches}
         studentBranchId={studentBranchId}
         profileKey={profileKey}
+        courses={courses}
         onSaved={(updated) => { if (updated && updated.id) setEditedProfile(updated); onUpdated?.(); }}
       />
 

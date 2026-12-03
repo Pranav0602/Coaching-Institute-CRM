@@ -56,7 +56,14 @@ CREATE TABLE courses (
     duration_months INT DEFAULT 6,
     total_fee NUMERIC(10, 2) NOT NULL,
     is_deleted BOOLEAN DEFAULT FALSE,
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    -- structured checkbox software (+ Mechanical domain) selection; safe defaults
+    software_options JSONB DEFAULT '[]'::jsonb,
+    mandatory_softwares JSONB DEFAULT '[]'::jsonb,
+    selectable_software_count INT NULL,
+    domain_options JSONB DEFAULT '[]'::jsonb,
+    mandatory_domains JSONB DEFAULT '[]'::jsonb,
+    selectable_domain_count INT NULL
 );
 
 -- 5. SUBJECT Table

@@ -81,6 +81,13 @@ class LeadConvertSerializer(serializers.Serializer):
     first_payment_date = serializers.DateField(required=False, allow_null=True)
     num_installments = serializers.IntegerField(required=False, min_value=1)
     installments = serializers.ListField(child=serializers.DictField(), required=False, allow_empty=False)
+    # SOFTWARES for the created course enrolment. For checkbox-configured
+    # courses (duration_months >= 3 Civil/Electrical/Mechanical) selection rules
+    # are enforced server-side; optional for legacy courses.
+    softwares = serializers.ListField(child=serializers.CharField(allow_blank=False), required=False)
+    # Optional explicit domain selections (Mechanical PGD); validated independently
+    # and persisted combined into ``CourseEnrolment.softwares``.
+    domains = serializers.ListField(child=serializers.CharField(allow_blank=False), required=False)
 
 
 class PublicLeadEnquirySerializer(serializers.Serializer):

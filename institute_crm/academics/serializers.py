@@ -66,6 +66,13 @@ class CourseSerializer(serializers.ModelSerializer):
             "subjects",
             "subject_count",
             "batch_count",
+            # structured checkbox software (+ Mechanical domain) selection
+            "software_options",
+            "mandatory_softwares",
+            "selectable_software_count",
+            "domain_options",
+            "mandatory_domains",
+            "selectable_domain_count",
         ]
 
     def get_subject_count(self, obj) -> int | None:
@@ -73,6 +80,34 @@ class CourseSerializer(serializers.ModelSerializer):
 
     def get_batch_count(self, obj) -> int | None:
         return _annotated(obj, "batch_count")
+
+    # ---- structured software-selection configuration validation ----------
+    def validate_software_options(self, value):
+        return _validate_string_list(value, "software_options")
+
+    def validate_mandatory_softwares(self, value):
+        return _validate_string_list(value, "mandatory_softwares")
+
+    def validate_domain_options(self, value):
+        return _validate_string_list(value, "domain_options")
+
+    def validate_mandatory_domains(self, value):
+        return _validate_string_list(value, "mandatory_domains")
+
+
+def _validate_string_list(value, field_name):
+    if value in (None, "", [], ()):  # noqa: PLC1901
+        return []
+    if isinstance(value, str) or not isinstance(value, list):
+        raise serializers.ValidationError("Send a list of names.")
+    cleaned = []
+    for item in value:
+        if not isinstance(item, str) or not item.strip():
+            raise serializers.ValidationError("Every entry must be a non-empty string.")
+        text = item.strip()
+        if text not in cleaned:
+            cleaned.append(text)
+    return cleaned
 
 
 class TeacherDetailSerializer(serializers.Serializer):
@@ -195,6 +230,7 @@ class CourseEnrolmentSerializer(serializers.ModelSerializer):
             "branch_name",
             "branch_code",
             "softwares",
+            "domains",
             "enrolled_at",
             "status",
         ]
@@ -203,6 +239,13 @@ class CourseEnrolmentSerializer(serializers.ModelSerializer):
             # Defaulted from the batch by EnrolmentService when omitted.
             "course": {"required": False},
         }
+
+    # Optional explicit domain selections (Mechanical PGD). Software and domain
+    # choices are validated independently by EnrolmentService; persisted combined
+    # into ``softwares``. Write-only; not echoed back as a separate field.
+    domains = serializers.ListField(
+        child=serializers.CharField(allow_blank=False), required=False, write_only=True
+    )
 
     def _profile(self, obj):
         try:

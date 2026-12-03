@@ -11,6 +11,7 @@ from crm_leads.serializers import (
 )
 from crm_leads.services.lead_service import LeadService
 from accounts.models import Role
+from institute_crm.exceptions import ValidationFailed
 
 class LeadViewSet(viewsets.ModelViewSet):
     queryset = Lead.objects.filter(is_deleted=False).select_related('branch', 'lead_owner')
@@ -66,8 +67,12 @@ class LeadViewSet(viewsets.ModelViewSet):
                 first_payment_date=serializer.validated_data.get('first_payment_date'),
                 num_installments=serializer.validated_data.get('num_installments'),
                 installments=serializer.validated_data.get('installments'),
+                softwares=serializer.validated_data.get('softwares'),
+                domains=serializer.validated_data.get('domains'),
             )
             return Response(res, status=status.HTTP_201_CREATED)
+        except ValidationFailed:
+            raise
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 

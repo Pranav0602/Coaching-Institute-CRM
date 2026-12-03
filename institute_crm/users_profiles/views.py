@@ -196,6 +196,7 @@ class StudentProfileViewSet(viewsets.ModelViewSet):
 
         batch_provided = 'batch' in data
         status_provided = 'status' in data
+        softwares_provided = 'softwares' in data
         updated_enrolment = EnrolmentService.edit_profile_enrolment(
             actor=request.user,
             enrolment=enrolment,
@@ -203,6 +204,9 @@ class StudentProfileViewSet(viewsets.ModelViewSet):
             status=data.get('status'),
             batch_provided=batch_provided,
             status_provided=status_provided,
+            softwares=data.get('softwares'),
+            softwares_provided=softwares_provided,
+            domains=data.get('domains'),
             ip_address=client_ip(request),
         )
 

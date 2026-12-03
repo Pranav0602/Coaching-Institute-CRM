@@ -51,13 +51,21 @@ BEGIN
         IF NOT FOUND THEN
             INSERT INTO academics_course (
                 id, created_at, updated_at, is_deleted, deleted_at, version,
-                code, title, description, duration_months, total_fee, field_of_engineering
+                code, title, description, duration_months, total_fee, field_of_engineering,
+                software_options, mandatory_softwares, selectable_software_count,
+                domain_options, mandatory_domains, selectable_domain_count
             ) VALUES (
                 gen_random_uuid(), now(), now(), false, NULL, 1,
                 v_item->>'code', v_item->>'title', v_item->>'description',
                 (v_item->>'duration_months')::integer,
                 (v_item->>'total_fee')::numeric,
-                NULLIF(v_item->>'field_of_engineering', '')
+                NULLIF(v_item->>'field_of_engineering', ''),
+                COALESCE(v_item->'software_options', '[]'::jsonb),
+                COALESCE(v_item->'mandatory_softwares', '[]'::jsonb),
+                NULLIF(v_item->>'selectable_software_count', '')::integer,
+                COALESCE(v_item->'domain_options', '[]'::jsonb),
+                COALESCE(v_item->'mandatory_domains', '[]'::jsonb),
+                NULLIF(v_item->>'selectable_domain_count', '')::integer
             ) ON CONFLICT (code) DO NOTHING;
             SELECT * INTO v_course
               FROM academics_course
@@ -74,6 +82,12 @@ BEGIN
            OR v_course.duration_months IS DISTINCT FROM (v_item->>'duration_months')::integer
            OR v_course.total_fee IS DISTINCT FROM (v_item->>'total_fee')::numeric
            OR v_course.field_of_engineering IS DISTINCT FROM NULLIF(v_item->>'field_of_engineering', '')
+           OR v_course.software_options IS DISTINCT FROM COALESCE(v_item->'software_options', '[]'::jsonb)
+           OR v_course.mandatory_softwares IS DISTINCT FROM COALESCE(v_item->'mandatory_softwares', '[]'::jsonb)
+           OR v_course.selectable_software_count IS DISTINCT FROM NULLIF(v_item->>'selectable_software_count', '')::integer
+           OR v_course.domain_options IS DISTINCT FROM COALESCE(v_item->'domain_options', '[]'::jsonb)
+           OR v_course.mandatory_domains IS DISTINCT FROM COALESCE(v_item->'mandatory_domains', '[]'::jsonb)
+           OR v_course.selectable_domain_count IS DISTINCT FROM NULLIF(v_item->>'selectable_domain_count', '')::integer
         THEN
             RAISE EXCEPTION 'Course code % already exists with different details; no changes were committed.', v_item->>'code';
         END IF;

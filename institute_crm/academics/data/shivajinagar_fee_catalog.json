@@ -26,7 +26,13 @@
         "start_date": "2026-11-26",
         "end_date": "2026-12-11",
         "max_capacity": 40
-      }
+      },
+      "software_options": [],
+      "mandatory_softwares": [],
+      "selectable_software_count": null,
+      "domain_options": [],
+      "mandatory_domains": [],
+      "selectable_domain_count": null
     },
     {
       "code": "CIVIL-02-AUTOCAD-BASIC-ADVANCED-DRAFTING",
@@ -41,7 +47,13 @@
         "start_date": "2026-11-26",
         "end_date": "2027-01-10",
         "max_capacity": 40
-      }
+      },
+      "software_options": [],
+      "mandatory_softwares": [],
+      "selectable_software_count": null,
+      "domain_options": [],
+      "mandatory_domains": [],
+      "selectable_domain_count": null
     },
     {
       "code": "CIVIL-03-GOOGLE-SKETCH-UP",
@@ -56,7 +68,13 @@
         "start_date": "2026-11-26",
         "end_date": "2026-12-26",
         "max_capacity": 40
-      }
+      },
+      "software_options": [],
+      "mandatory_softwares": [],
+      "selectable_software_count": null,
+      "domain_options": [],
+      "mandatory_domains": [],
+      "selectable_domain_count": null
     },
     {
       "code": "CIVIL-06-STADD-PRO",
@@ -71,7 +89,13 @@
         "start_date": "2026-11-26",
         "end_date": "2027-01-26",
         "max_capacity": 40
-      }
+      },
+      "software_options": [],
+      "mandatory_softwares": [],
+      "selectable_software_count": null,
+      "domain_options": [],
+      "mandatory_domains": [],
+      "selectable_domain_count": null
     },
     {
       "code": "CIVIL-07-E-TAB",
@@ -86,7 +110,13 @@
         "start_date": "2026-11-26",
         "end_date": "2027-01-26",
         "max_capacity": 40
-      }
+      },
+      "software_options": [],
+      "mandatory_softwares": [],
+      "selectable_software_count": null,
+      "domain_options": [],
+      "mandatory_domains": [],
+      "selectable_domain_count": null
     },
     {
       "code": "CIVIL-10-MICROSOFT-PROJECT-MSP",
@@ -101,7 +131,13 @@
         "start_date": "2026-11-26",
         "end_date": "2026-12-26",
         "max_capacity": 40
-      }
+      },
+      "software_options": [],
+      "mandatory_softwares": [],
+      "selectable_software_count": null,
+      "domain_options": [],
+      "mandatory_domains": [],
+      "selectable_domain_count": null
     },
     {
       "code": "CIVIL-11-PRIMAVERA",
@@ -116,7 +152,13 @@
         "start_date": "2026-11-26",
         "end_date": "2026-12-26",
         "max_capacity": 40
-      }
+      },
+      "software_options": [],
+      "mandatory_softwares": [],
+      "selectable_software_count": null,
+      "domain_options": [],
+      "mandatory_domains": [],
+      "selectable_domain_count": null
     },
     {
       "code": "CIVIL-12-ESTIMATION-COSTING-GTECH-CERT",
@@ -131,7 +173,13 @@
         "start_date": "2026-11-26",
         "end_date": "2027-01-26",
         "max_capacity": 40
-      }
+      },
+      "software_options": [],
+      "mandatory_softwares": [],
+      "selectable_software_count": null,
+      "domain_options": [],
+      "mandatory_domains": [],
+      "selectable_domain_count": null
     },
     {
       "code": "CIVIL-15-CIVIL-3D-GTECH-CERT",
@@ -146,7 +194,13 @@
         "start_date": "2026-11-26",
         "end_date": "2027-01-26",
         "max_capacity": 40
-      }
+      },
+      "software_options": [],
+      "mandatory_softwares": [],
+      "selectable_software_count": null,
+      "domain_options": [],
+      "mandatory_domains": [],
+      "selectable_domain_count": null
     },
     {
       "code": "CIVIL-16-TEKLA-STRUCTURE-GTECH-CERT",
@@ -161,7 +215,13 @@
         "start_date": "2026-11-26",
         "end_date": "2027-01-26",
         "max_capacity": 40
-      }
+      },
+      "software_options": [],
+      "mandatory_softwares": [],
+      "selectable_software_count": null,
+      "domain_options": [],
+      "mandatory_domains": [],
+      "selectable_domain_count": null
     },
     {
       "code": "CIVIL-17-MODERN-VASTU-GTECH-CERT",
@@ -176,7 +236,13 @@
         "start_date": "2026-11-26",
         "end_date": "2026-12-26",
         "max_capacity": 40
-      }
+      },
+      "software_options": [],
+      "mandatory_softwares": [],
+      "selectable_software_count": null,
+      "domain_options": [],
+      "mandatory_domains": [],
+      "selectable_domain_count": null
     },
     {
       "code": "CIVIL-18-CERTIFIED-COURSES-IN-CIVIL-CAD-AUTOCAD-AN",
@@ -191,7 +257,23 @@
         "start_date": "2026-11-26",
         "end_date": "2027-02-26",
         "max_capacity": 40
-      }
+      },
+      "software_options": [
+        "AutoCAD",
+        "Master Revit",
+        "Microsoft Project (MSP)",
+        "Primavera",
+        "Estimation & Costing",
+        "Navisworks",
+        "BIM 360 (Design)"
+      ],
+      "mandatory_softwares": [
+        "AutoCAD"
+      ],
+      "selectable_software_count": 2,
+      "domain_options": [],
+      "mandatory_domains": [],
+      "selectable_domain_count": null
     },
     {
       "code": "CIVIL-19-INDUSTRIAL-BASED-CRASH-COURSE-IBCC",
@@ -206,7 +288,19 @@
         "start_date": "2026-11-26",
         "end_date": "2027-03-26",
         "max_capacity": 40
-      }
+      },
+      "software_options": [
+        "AutoCAD",
+        "Master Revit (Architecture + Structure + MEP)"
+      ],
+      "mandatory_softwares": [
+        "AutoCAD",
+        "Master Revit (Architecture + Structure + MEP)"
+      ],
+      "selectable_software_count": null,
+      "domain_options": [],
+      "mandatory_domains": [],
+      "selectable_domain_count": null
     },
     {
       "code": "CIVIL-20-PROFESSIONAL-DIPLOMA-IN-CIVIL-CAD-PDCC-AN",
@@ -221,7 +315,21 @@
         "start_date": "2026-11-26",
         "end_date": "2027-05-26",
         "max_capacity": 40
-      }
+      },
+      "software_options": [
+        "AutoCAD",
+        "Master Revit",
+        "Microsoft Project (MSP)",
+        "Primavera",
+        "Estimation & Costing",
+        "Navisworks",
+        "BIM 360 (Design)"
+      ],
+      "mandatory_softwares": [],
+      "selectable_software_count": 5,
+      "domain_options": [],
+      "mandatory_domains": [],
+      "selectable_domain_count": null
     },
     {
       "code": "CIVIL-21-PROFESSIONAL-DIPLOMA-IN-CIVIL-CAD-PDCC-AN",
@@ -236,7 +344,21 @@
         "start_date": "2026-11-26",
         "end_date": "2027-06-26",
         "max_capacity": 40
-      }
+      },
+      "software_options": [
+        "AutoCAD",
+        "Master Revit",
+        "Microsoft Project (MSP)",
+        "Primavera",
+        "Estimation & Costing",
+        "Navisworks",
+        "BIM 360 (Design)"
+      ],
+      "mandatory_softwares": [],
+      "selectable_software_count": 6,
+      "domain_options": [],
+      "mandatory_domains": [],
+      "selectable_domain_count": null
     },
     {
       "code": "CIVIL-22-DIPLOMA-IN-BIM-PROFESSIONAL-DBIM-3D-BIM",
@@ -251,7 +373,23 @@
         "start_date": "2026-11-26",
         "end_date": "2027-06-26",
         "max_capacity": 40
-      }
+      },
+      "software_options": [
+        "AutoCAD",
+        "Master Revit",
+        "Navisworks",
+        "BIM 360 (Design)"
+      ],
+      "mandatory_softwares": [
+        "AutoCAD",
+        "Master Revit",
+        "Navisworks",
+        "BIM 360 (Design)"
+      ],
+      "selectable_software_count": null,
+      "domain_options": [],
+      "mandatory_domains": [],
+      "selectable_domain_count": null
     },
     {
       "code": "CIVIL-23-DIPLOMA-IN-BIM-PROFESSIONAL-DBIM-4D-BIM",
@@ -266,7 +404,26 @@
         "start_date": "2026-11-26",
         "end_date": "2027-07-26",
         "max_capacity": 40
-      }
+      },
+      "software_options": [
+        "AutoCAD",
+        "Master Revit",
+        "Microsoft Project (MSP)",
+        "Primavera",
+        "Estimation & Costing",
+        "Navisworks",
+        "BIM 360 (Design)"
+      ],
+      "mandatory_softwares": [
+        "AutoCAD",
+        "Master Revit",
+        "Navisworks",
+        "BIM 360 (Design)"
+      ],
+      "selectable_software_count": 1,
+      "domain_options": [],
+      "mandatory_domains": [],
+      "selectable_domain_count": null
     },
     {
       "code": "CIVIL-24-DIPLOMA-IN-BIM-PROFESSIONAL-DBIM-5D-BIM",
@@ -281,7 +438,29 @@
         "start_date": "2026-11-26",
         "end_date": "2027-09-26",
         "max_capacity": 40
-      }
+      },
+      "software_options": [
+        "AutoCAD",
+        "Master Revit",
+        "Microsoft Project (MSP)",
+        "Primavera",
+        "Estimation & Costing",
+        "Navisworks",
+        "BIM 360 (Design)"
+      ],
+      "mandatory_softwares": [
+        "AutoCAD",
+        "Master Revit",
+        "Microsoft Project (MSP)",
+        "Primavera",
+        "Estimation & Costing",
+        "Navisworks",
+        "BIM 360 (Design)"
+      ],
+      "selectable_software_count": null,
+      "domain_options": [],
+      "mandatory_domains": [],
+      "selectable_domain_count": null
     },
     {
       "code": "CIVIL-3DSMAX",
@@ -296,7 +475,13 @@
         "start_date": "2026-11-26",
         "end_date": "2027-01-26",
         "max_capacity": 40
-      }
+      },
+      "software_options": [],
+      "mandatory_softwares": [],
+      "selectable_software_count": null,
+      "domain_options": [],
+      "mandatory_domains": [],
+      "selectable_domain_count": null
     },
     {
       "code": "CIVIL-AUTOCAD",
@@ -311,7 +496,13 @@
         "start_date": "2026-11-26",
         "end_date": "2026-12-26",
         "max_capacity": 40
-      }
+      },
+      "software_options": [],
+      "mandatory_softwares": [],
+      "selectable_software_count": null,
+      "domain_options": [],
+      "mandatory_domains": [],
+      "selectable_domain_count": null
     },
     {
       "code": "CIVIL-NAVISWORKS",
@@ -326,7 +517,13 @@
         "start_date": "2026-11-26",
         "end_date": "2026-12-11",
         "max_capacity": 40
-      }
+      },
+      "software_options": [],
+      "mandatory_softwares": [],
+      "selectable_software_count": null,
+      "domain_options": [],
+      "mandatory_domains": [],
+      "selectable_domain_count": null
     },
     {
       "code": "CIVIL-REVIT-ARCH",
@@ -341,7 +538,13 @@
         "start_date": "2026-11-26",
         "end_date": "2027-01-26",
         "max_capacity": 40
-      }
+      },
+      "software_options": [],
+      "mandatory_softwares": [],
+      "selectable_software_count": null,
+      "domain_options": [],
+      "mandatory_domains": [],
+      "selectable_domain_count": null
     },
     {
       "code": "CIVIL-REVIT-STRUCT",
@@ -356,7 +559,13 @@
         "start_date": "2026-11-26",
         "end_date": "2026-12-26",
         "max_capacity": 40
-      }
+      },
+      "software_options": [],
+      "mandatory_softwares": [],
+      "selectable_software_count": null,
+      "domain_options": [],
+      "mandatory_domains": [],
+      "selectable_domain_count": null
     },
     {
       "code": "ELEC-01-AUTOCAD-BASIC",
@@ -371,7 +580,13 @@
         "start_date": "2026-11-26",
         "end_date": "2026-12-26",
         "max_capacity": 40
-      }
+      },
+      "software_options": [],
+      "mandatory_softwares": [],
+      "selectable_software_count": null,
+      "domain_options": [],
+      "mandatory_domains": [],
+      "selectable_domain_count": null
     },
     {
       "code": "ELEC-03-MATLAB-ELECTRICAL-SIMULINK",
@@ -386,7 +601,13 @@
         "start_date": "2026-11-26",
         "end_date": "2026-12-26",
         "max_capacity": 40
-      }
+      },
+      "software_options": [],
+      "mandatory_softwares": [],
+      "selectable_software_count": null,
+      "domain_options": [],
+      "mandatory_domains": [],
+      "selectable_domain_count": null
     },
     {
       "code": "ELEC-04-AUTODESK-INVENTOR",
@@ -401,7 +622,13 @@
         "start_date": "2026-11-26",
         "end_date": "2026-12-26",
         "max_capacity": 40
-      }
+      },
+      "software_options": [],
+      "mandatory_softwares": [],
+      "selectable_software_count": null,
+      "domain_options": [],
+      "mandatory_domains": [],
+      "selectable_domain_count": null
     },
     {
       "code": "ELEC-05-EPLAN",
@@ -416,7 +643,13 @@
         "start_date": "2026-11-26",
         "end_date": "2026-12-26",
         "max_capacity": 40
-      }
+      },
+      "software_options": [],
+      "mandatory_softwares": [],
+      "selectable_software_count": null,
+      "domain_options": [],
+      "mandatory_domains": [],
+      "selectable_domain_count": null
     },
     {
       "code": "ELEC-08-REVIT-MEP",
@@ -431,7 +664,13 @@
         "start_date": "2026-11-26",
         "end_date": "2027-01-10",
         "max_capacity": 40
-      }
+      },
+      "software_options": [],
+      "mandatory_softwares": [],
+      "selectable_software_count": null,
+      "domain_options": [],
+      "mandatory_domains": [],
+      "selectable_domain_count": null
     },
     {
       "code": "ELEC-09-CATIA-WIRE-HARNESS",
@@ -446,7 +685,13 @@
         "start_date": "2026-11-26",
         "end_date": "2027-01-26",
         "max_capacity": 40
-      }
+      },
+      "software_options": [],
+      "mandatory_softwares": [],
+      "selectable_software_count": null,
+      "domain_options": [],
+      "mandatory_domains": [],
+      "selectable_domain_count": null
     },
     {
       "code": "ELEC-10-DIPLOMA-IN-ELECTRICAL-DESIGN-DEDN-AUTOCAD-",
@@ -461,7 +706,21 @@
         "start_date": "2026-11-26",
         "end_date": "2027-02-24",
         "max_capacity": 40
-      }
+      },
+      "software_options": [
+        "AutoCAD",
+        "AutoCAD Electrical",
+        "Revit MEP",
+        "Navisworks",
+        "BIM 360 (Design)"
+      ],
+      "mandatory_softwares": [
+        "AutoCAD"
+      ],
+      "selectable_software_count": 2,
+      "domain_options": [],
+      "mandatory_domains": [],
+      "selectable_domain_count": null
     },
     {
       "code": "ELEC-11-DIPLOMA-IN-ELECTRICAL-DESIGN-DEDN-AUTOCAD-",
@@ -476,7 +735,21 @@
         "start_date": "2026-11-26",
         "end_date": "2027-03-26",
         "max_capacity": 40
-      }
+      },
+      "software_options": [
+        "AutoCAD",
+        "AutoCAD Electrical",
+        "Revit MEP",
+        "Navisworks",
+        "BIM 360 (Design)"
+      ],
+      "mandatory_softwares": [
+        "AutoCAD"
+      ],
+      "selectable_software_count": 3,
+      "domain_options": [],
+      "mandatory_domains": [],
+      "selectable_domain_count": null
     },
     {
       "code": "ELEC-12-DIPLOMA-IN-ELECTRICAL-DESIGN-DEDN-AUTOCAD-",
@@ -491,7 +764,21 @@
         "start_date": "2026-11-26",
         "end_date": "2027-03-26",
         "max_capacity": 40
-      }
+      },
+      "software_options": [
+        "AutoCAD",
+        "AutoCAD Electrical",
+        "Revit MEP",
+        "Navisworks",
+        "BIM 360 (Design)"
+      ],
+      "mandatory_softwares": [
+        "AutoCAD"
+      ],
+      "selectable_software_count": 4,
+      "domain_options": [],
+      "mandatory_domains": [],
+      "selectable_domain_count": null
     },
     {
       "code": "ELEC-13-BIM-PROFESSIONAL-FOR-ELECTRICAL-DESIGN",
@@ -506,7 +793,25 @@
         "start_date": "2026-11-26",
         "end_date": "2027-03-26",
         "max_capacity": 40
-      }
+      },
+      "software_options": [
+        "AutoCAD",
+        "AutoCAD Electrical",
+        "Revit MEP",
+        "Navisworks",
+        "BIM 360 (Design)"
+      ],
+      "mandatory_softwares": [
+        "AutoCAD",
+        "AutoCAD Electrical",
+        "Revit MEP",
+        "Navisworks",
+        "BIM 360 (Design)"
+      ],
+      "selectable_software_count": null,
+      "domain_options": [],
+      "mandatory_domains": [],
+      "selectable_domain_count": null
     },
     {
       "code": "ELEC-AUTOCAD",
@@ -521,7 +826,13 @@
         "start_date": "2026-11-26",
         "end_date": "2026-12-26",
         "max_capacity": 40
-      }
+      },
+      "software_options": [],
+      "mandatory_softwares": [],
+      "selectable_software_count": null,
+      "domain_options": [],
+      "mandatory_domains": [],
+      "selectable_domain_count": null
     },
     {
       "code": "MECH-02-AUTOCAD-ADVANCED-MECHANICAL-DRAFTING",
@@ -536,7 +847,13 @@
         "start_date": "2026-11-26",
         "end_date": "2027-01-10",
         "max_capacity": 40
-      }
+      },
+      "software_options": [],
+      "mandatory_softwares": [],
+      "selectable_software_count": null,
+      "domain_options": [],
+      "mandatory_domains": [],
+      "selectable_domain_count": null
     },
     {
       "code": "MECH-08-SOLID-EDGE",
@@ -551,7 +868,13 @@
         "start_date": "2026-11-26",
         "end_date": "2027-01-25",
         "max_capacity": 40
-      }
+      },
+      "software_options": [],
+      "mandatory_softwares": [],
+      "selectable_software_count": null,
+      "domain_options": [],
+      "mandatory_domains": [],
+      "selectable_domain_count": null
     },
     {
       "code": "MECH-09-ANSYS-WORKBENCH",
@@ -566,7 +889,13 @@
         "start_date": "2026-11-26",
         "end_date": "2027-01-25",
         "max_capacity": 40
-      }
+      },
+      "software_options": [],
+      "mandatory_softwares": [],
+      "selectable_software_count": null,
+      "domain_options": [],
+      "mandatory_domains": [],
+      "selectable_domain_count": null
     },
     {
       "code": "MECH-10-ANSYS-CFD",
@@ -581,7 +910,13 @@
         "start_date": "2026-11-26",
         "end_date": "2027-01-25",
         "max_capacity": 40
-      }
+      },
+      "software_options": [],
+      "mandatory_softwares": [],
+      "selectable_software_count": null,
+      "domain_options": [],
+      "mandatory_domains": [],
+      "selectable_domain_count": null
     },
     {
       "code": "MECH-11-GD-T",
@@ -596,7 +931,13 @@
         "start_date": "2026-11-26",
         "end_date": "2026-12-11",
         "max_capacity": 40
-      }
+      },
+      "software_options": [],
+      "mandatory_softwares": [],
+      "selectable_software_count": null,
+      "domain_options": [],
+      "mandatory_domains": [],
+      "selectable_domain_count": null
     },
     {
       "code": "MECH-12-CORPORATE-COMMUNICATION-TECHNICAL",
@@ -611,7 +952,13 @@
         "start_date": "2026-11-26",
         "end_date": "2026-12-26",
         "max_capacity": 40
-      }
+      },
+      "software_options": [],
+      "mandatory_softwares": [],
+      "selectable_software_count": null,
+      "domain_options": [],
+      "mandatory_domains": [],
+      "selectable_domain_count": null
     },
     {
       "code": "MECH-13-DIPLOMA-IN-CAD-CAM-CAE-DCAD-ACAD-ANY-2-SOF",
@@ -626,7 +973,25 @@
         "start_date": "2026-11-26",
         "end_date": "2027-02-26",
         "max_capacity": 40
-      }
+      },
+      "software_options": [
+        "AutoCAD",
+        "CATIA",
+        "Solid Works",
+        "UG-NX (Unigraphics)",
+        "Creo",
+        "Inventor",
+        "Solid Edge",
+        "ANSYS - Workbench",
+        "ANSYS - CFD"
+      ],
+      "mandatory_softwares": [
+        "AutoCAD"
+      ],
+      "selectable_software_count": 2,
+      "domain_options": [],
+      "mandatory_domains": [],
+      "selectable_domain_count": null
     },
     {
       "code": "MECH-14-DIPLOMA-IN-CAD-CAM-CAE-DCAD-ANY-3-SOFTWARE",
@@ -641,7 +1006,23 @@
         "start_date": "2026-11-26",
         "end_date": "2027-03-26",
         "max_capacity": 40
-      }
+      },
+      "software_options": [
+        "AutoCAD",
+        "CATIA",
+        "Solid Works",
+        "UG-NX (Unigraphics)",
+        "Creo",
+        "Inventor",
+        "Solid Edge",
+        "ANSYS - Workbench",
+        "ANSYS - CFD"
+      ],
+      "mandatory_softwares": [],
+      "selectable_software_count": 3,
+      "domain_options": [],
+      "mandatory_domains": [],
+      "selectable_domain_count": null
     },
     {
       "code": "MECH-15-DIPLOMA-IN-CAD-CAM-CAE-DCAD-ACAD-ANY-3-SOF",
@@ -656,7 +1037,25 @@
         "start_date": "2026-11-26",
         "end_date": "2027-03-26",
         "max_capacity": 40
-      }
+      },
+      "software_options": [
+        "AutoCAD",
+        "CATIA",
+        "Solid Works",
+        "UG-NX (Unigraphics)",
+        "Creo",
+        "Inventor",
+        "Solid Edge",
+        "ANSYS - Workbench",
+        "ANSYS - CFD"
+      ],
+      "mandatory_softwares": [
+        "AutoCAD"
+      ],
+      "selectable_software_count": 3,
+      "domain_options": [],
+      "mandatory_domains": [],
+      "selectable_domain_count": null
     },
     {
       "code": "MECH-16-MASTER-DIPLOMA-IN-CAD-CAM-CAE-MCAD-ANY-5-S",
@@ -671,7 +1070,23 @@
         "start_date": "2026-11-26",
         "end_date": "2027-05-26",
         "max_capacity": 40
-      }
+      },
+      "software_options": [
+        "AutoCAD",
+        "CATIA",
+        "Solid Works",
+        "UG-NX (Unigraphics)",
+        "Creo",
+        "Inventor",
+        "Solid Edge",
+        "ANSYS - Workbench",
+        "ANSYS - CFD"
+      ],
+      "mandatory_softwares": [],
+      "selectable_software_count": 5,
+      "domain_options": [],
+      "mandatory_domains": [],
+      "selectable_domain_count": null
     },
     {
       "code": "MECH-17-POST-GRADUATE-DIPLOMA-IN-AUTOMOTIVE-PRODUC",
@@ -686,7 +1101,30 @@
         "start_date": "2026-11-26",
         "end_date": "2027-05-26",
         "max_capacity": 40
-      }
+      },
+      "software_options": [
+        "AutoCAD",
+        "CATIA",
+        "Solid Works",
+        "UG-NX (Unigraphics)",
+        "Creo",
+        "Inventor",
+        "Solid Edge",
+        "ANSYS - Workbench",
+        "ANSYS - CFD"
+      ],
+      "mandatory_softwares": [
+        "GD&T"
+      ],
+      "selectable_software_count": 5,
+      "domain_options": [
+        "Plastic Product Design",
+        "Car Interior Design",
+        "BIW Fixture Design",
+        "Tool Design"
+      ],
+      "mandatory_domains": [],
+      "selectable_domain_count": 1
     },
     {
       "code": "MECH-18-POST-GRADUATE-DIPLOMA-IN-PRODUCT-DESIGN-MA",
@@ -701,7 +1139,31 @@
         "start_date": "2026-11-26",
         "end_date": "2027-07-26",
         "max_capacity": 40
-      }
+      },
+      "software_options": [
+        "AutoCAD",
+        "CATIA",
+        "Solid Works",
+        "UG-NX (Unigraphics)",
+        "Creo",
+        "Inventor",
+        "Solid Edge",
+        "ANSYS - Workbench",
+        "ANSYS - CFD"
+      ],
+      "mandatory_softwares": [
+        "GD&T",
+        "Corporate Communication + Technical"
+      ],
+      "selectable_software_count": 6,
+      "domain_options": [
+        "Plastic Product Design",
+        "Car Interior Design",
+        "BIW Fixture Design",
+        "Tool Design"
+      ],
+      "mandatory_domains": [],
+      "selectable_domain_count": 2
     },
     {
       "code": "MECH-19-POST-GRADUATE-DIPLOMA-IN-INDUSTRIAL-MECHAN",
@@ -716,7 +1178,32 @@
         "start_date": "2026-11-26",
         "end_date": "2027-11-26",
         "max_capacity": 40
-      }
+      },
+      "software_options": [
+        "AutoCAD",
+        "CATIA",
+        "Solid Works",
+        "UG-NX (Unigraphics)",
+        "Creo",
+        "Inventor",
+        "Solid Edge",
+        "ANSYS - Workbench",
+        "ANSYS - CFD"
+      ],
+      "mandatory_softwares": [
+        "GD&T",
+        "Corporate Communication + Technical",
+        "Live Projects & Internship"
+      ],
+      "selectable_software_count": 6,
+      "domain_options": [
+        "Plastic Product Design",
+        "Car Interior Design",
+        "BIW Fixture Design",
+        "Tool Design"
+      ],
+      "mandatory_domains": [],
+      "selectable_domain_count": 3
     },
     {
       "code": "MECH-20-PLASTIC-PRODUCT-DESIGN",
@@ -731,7 +1218,17 @@
         "start_date": "2026-11-26",
         "end_date": "2027-02-26",
         "max_capacity": 40
-      }
+      },
+      "software_options": [],
+      "mandatory_softwares": [],
+      "selectable_software_count": null,
+      "domain_options": [
+        "Plastic Product Design"
+      ],
+      "mandatory_domains": [
+        "Plastic Product Design"
+      ],
+      "selectable_domain_count": null
     },
     {
       "code": "MECH-21-CAR-INTERIOR-DESIGN",
@@ -746,7 +1243,17 @@
         "start_date": "2026-11-26",
         "end_date": "2027-02-26",
         "max_capacity": 40
-      }
+      },
+      "software_options": [],
+      "mandatory_softwares": [],
+      "selectable_software_count": null,
+      "domain_options": [
+        "Car Interior Design"
+      ],
+      "mandatory_domains": [
+        "Car Interior Design"
+      ],
+      "selectable_domain_count": null
     },
     {
       "code": "MECH-22-BIW-FIXTURE-DESIGN",
@@ -761,7 +1268,17 @@
         "start_date": "2026-11-26",
         "end_date": "2027-02-26",
         "max_capacity": 40
-      }
+      },
+      "software_options": [],
+      "mandatory_softwares": [],
+      "selectable_software_count": null,
+      "domain_options": [
+        "BIW Fixture Design"
+      ],
+      "mandatory_domains": [
+        "BIW Fixture Design"
+      ],
+      "selectable_domain_count": null
     },
     {
       "code": "MECH-23-TOOL-DESIGN",
@@ -776,7 +1293,17 @@
         "start_date": "2026-11-26",
         "end_date": "2027-02-26",
         "max_capacity": 40
-      }
+      },
+      "software_options": [],
+      "mandatory_softwares": [],
+      "selectable_software_count": null,
+      "domain_options": [
+        "Tool Design"
+      ],
+      "mandatory_domains": [
+        "Tool Design"
+      ],
+      "selectable_domain_count": null
     },
     {
       "code": "MECH-AUTOCAD",
@@ -791,7 +1318,13 @@
         "start_date": "2026-11-26",
         "end_date": "2026-12-26",
         "max_capacity": 40
-      }
+      },
+      "software_options": [],
+      "mandatory_softwares": [],
+      "selectable_software_count": null,
+      "domain_options": [],
+      "mandatory_domains": [],
+      "selectable_domain_count": null
     },
     {
       "code": "MECH-CATIA-V5",
@@ -806,7 +1339,13 @@
         "start_date": "2026-11-26",
         "end_date": "2027-01-25",
         "max_capacity": 40
-      }
+      },
+      "software_options": [],
+      "mandatory_softwares": [],
+      "selectable_software_count": null,
+      "domain_options": [],
+      "mandatory_domains": [],
+      "selectable_domain_count": null
     },
     {
       "code": "MECH-CREO",
@@ -821,7 +1360,13 @@
         "start_date": "2026-11-26",
         "end_date": "2027-01-25",
         "max_capacity": 40
-      }
+      },
+      "software_options": [],
+      "mandatory_softwares": [],
+      "selectable_software_count": null,
+      "domain_options": [],
+      "mandatory_domains": [],
+      "selectable_domain_count": null
     },
     {
       "code": "MECH-INVENTOR",
@@ -836,7 +1381,13 @@
         "start_date": "2026-11-26",
         "end_date": "2027-01-25",
         "max_capacity": 40
-      }
+      },
+      "software_options": [],
+      "mandatory_softwares": [],
+      "selectable_software_count": null,
+      "domain_options": [],
+      "mandatory_domains": [],
+      "selectable_domain_count": null
     },
     {
       "code": "MECH-NX-CAD",
@@ -851,7 +1402,13 @@
         "start_date": "2026-11-26",
         "end_date": "2027-01-25",
         "max_capacity": 40
-      }
+      },
+      "software_options": [],
+      "mandatory_softwares": [],
+      "selectable_software_count": null,
+      "domain_options": [],
+      "mandatory_domains": [],
+      "selectable_domain_count": null
     },
     {
       "code": "MECH-SOLIDWORKS",
@@ -866,7 +1423,13 @@
         "start_date": "2026-11-26",
         "end_date": "2027-01-25",
         "max_capacity": 40
-      }
+      },
+      "software_options": [],
+      "mandatory_softwares": [],
+      "selectable_software_count": null,
+      "domain_options": [],
+      "mandatory_domains": [],
+      "selectable_domain_count": null
     },
     {
       "code": "MEP-REVIT-MEP",
@@ -881,7 +1444,13 @@
         "start_date": "2026-11-26",
         "end_date": "2027-01-26",
         "max_capacity": 40
-      }
+      },
+      "software_options": [],
+      "mandatory_softwares": [],
+      "selectable_software_count": null,
+      "domain_options": [],
+      "mandatory_domains": [],
+      "selectable_domain_count": null
     }
   ]
 }

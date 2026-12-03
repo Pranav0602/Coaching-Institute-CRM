@@ -84,10 +84,17 @@ export const CoursesPage = () => {
   ];
 
   const handleSubmit = async (data) => {
+    const listFromText = (value) => String(value || '').split(',').map((s) => s.trim()).filter(Boolean);
     await api.post('/academics/courses/', {
       ...data,
       duration_months: data.duration_months ? Number(data.duration_months) : undefined,
       total_fee: data.total_fee ? Number(data.total_fee) : undefined,
+      software_options: listFromText(data.software_options),
+      mandatory_softwares: listFromText(data.mandatory_softwares),
+      selectable_software_count: data.selectable_software_count === '' || data.selectable_software_count === undefined ? null : Number(data.selectable_software_count),
+      domain_options: listFromText(data.domain_options),
+      mandatory_domains: listFromText(data.mandatory_domains),
+      selectable_domain_count: data.selectable_domain_count === '' || data.selectable_domain_count === undefined ? null : Number(data.selectable_domain_count),
     });
     setShowModal(false);
     fetchCourses();
@@ -138,6 +145,7 @@ export const CoursesPage = () => {
                 <TableCell sx={{ fontWeight: 700 }}>Field of Engineering</TableCell>
                 <TableCell sx={{ fontWeight: 700 }}>Duration</TableCell>
                 <TableCell sx={{ fontWeight: 700 }}>Total Fee</TableCell>
+                <TableCell sx={{ fontWeight: 700 }}>Software selection</TableCell>
                 <TableCell sx={{ fontWeight: 700 }}>Syllabus</TableCell>
                 <TableCell align="right" sx={{ fontWeight: 700 }}>Actions</TableCell>
               </TableRow>
@@ -151,6 +159,11 @@ export const CoursesPage = () => {
                   <TableCell>{c.duration_months ? `${c.duration_months} months` : '—'}</TableCell>
                   <TableCell>{c.total_fee !== null && c.total_fee !== undefined ? `Rs.${Number(c.total_fee).toLocaleString('en-IN')}` : '—'}</TableCell>
                   <TableCell>
+                    {(c.software_options?.length || c.domain_options?.length)
+                      ? `${c.software_options?.length || 0} software${c.selectable_software_count != null ? ` · pick ${c.selectable_software_count}` : ''}${c.domain_options?.length ? ` · ${c.domain_options.length} domains${c.selectable_domain_count != null ? ` pick ${c.selectable_domain_count}` : ''}` : ''}`
+                      : '—'}
+                  </TableCell>
+                  <TableCell>
                     <Button size="small" variant="outlined" startIcon={<Visibility />} onClick={() => handleViewSyllabus(c)}>
                       View Syllabus
                     </Button>
@@ -161,7 +174,7 @@ export const CoursesPage = () => {
                 </TableRow>
               ))}
               {courses.length === 0 && !loading && (
-                <TableRow><TableCell colSpan={7} align="center"><Typography color="text.secondary" sx={{ py: 3 }}>No courses yet. Use “Add Course” to create the first one.</Typography></TableCell></TableRow>
+                <TableRow><TableCell colSpan={8} align="center"><Typography color="text.secondary" sx={{ py: 3 }}>No courses yet. Use “Add Course” to create the first one.</Typography></TableCell></TableRow>
               )}
             </TableBody>
           </Table>
@@ -201,6 +214,12 @@ export const CoursesPage = () => {
               { value: 'Cloud Computing', label: 'Cloud Computing' },
             ],
           },
+          { name: 'software_options', label: 'Software options (comma-separated)', required: false },
+          { name: 'mandatory_softwares', label: 'Mandatory softwares (comma-separated)', required: false },
+          { name: 'selectable_software_count', label: 'Selectable software count', type: 'number', required: false },
+          { name: 'domain_options', label: 'Domain options (comma-separated)', required: false },
+          { name: 'mandatory_domains', label: 'Mandatory domains (comma-separated)', required: false },
+          { name: 'selectable_domain_count', label: 'Selectable domain count', type: 'number', required: false },
         ]}
         onSubmit={handleSubmit}
       />

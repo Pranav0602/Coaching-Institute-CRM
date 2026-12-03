@@ -19,8 +19,47 @@ class Course(BaseModel):
     total_fee = models.DecimalField(max_digits=10, decimal_places=2)
     field_of_engineering = models.CharField(max_length=50, choices=FIELD_CHOICES, blank=True, null=True)
 
+    # ------------------------------------------------------------------
+    # Structured software (and, for Mechanical PGD courses, domain) selection.
+    #
+    # Backwards-compatible: every field has a safe default, and any course with
+    # no configured ``software_options`` / ``domain_options`` keeps the legacy
+    # free-form ``list[str]`` enrolment ``softwares`` behaviour. When
+    # ``software_options`` is non-empty the course uses checkbox selection:
+    #   * ``software_options``        ordered list of selectable software labels
+    #                                 (mandatory ones are rendered locked/checked);
+    #   * ``mandatory_softwares``     always-included, cannot be unchecked;
+    #   * ``selectable_software_count`` exact number of additional options the
+    #                                 student/staff must pick; null = no "Any N"
+    #                                 choice (fixed course / no count rule).
+    # Domain selection (Mechanical PGD courses) is validated independently:
+    #   * ``domain_options``          ordered list of selectable domains;
+    #   * ``mandatory_domains``       always-included domains;
+    #   * ``selectable_domain_count`` exact number of domains to pick; null = none.
+    #
+    # Typically only courses with ``duration_months >= 3`` are configured; the
+    # rules are data, never hardcoded course codes.
+    # ------------------------------------------------------------------
+    software_options = models.JSONField(default=list, blank=True)
+    mandatory_softwares = models.JSONField(default=list, blank=True)
+    selectable_software_count = models.PositiveIntegerField(null=True, blank=True, default=None)
+    domain_options = models.JSONField(default=list, blank=True)
+    mandatory_domains = models.JSONField(default=list, blank=True)
+    selectable_domain_count = models.PositiveIntegerField(null=True, blank=True, default=None)
+
     def __str__(self):
         return f"{self.title} ({self.code})"
+
+    # ----------------------------------------------------------- helpers
+    @property
+    def uses_software_checkbox_selection(self) -> bool:
+        """True when this course has a configured software checkbox pool."""
+        return bool(self.software_options)
+
+    @property
+    def uses_domain_selection(self) -> bool:
+        """True when this course has a configured domain checkbox pool."""
+        return bool(self.domain_options)
 
 
 class Subject(BaseModel):

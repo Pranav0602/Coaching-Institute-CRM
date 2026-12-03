@@ -48,6 +48,8 @@ def _batch_summary(enrolment) -> dict[str, Any]:
         "enrolment_id": str(enrolment.pk),
         "enrolment_status": enrolment.status,
         "enrolled_at": enrolment.enrolled_at.isoformat() if enrolment.enrolled_at else None,
+        # SOFTWARES taught for this enrolment (canonical combined list).
+        "softwares": list(getattr(enrolment, "softwares", None) or []),
     }
 
 

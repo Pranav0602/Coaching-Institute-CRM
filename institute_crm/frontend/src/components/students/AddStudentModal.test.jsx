@@ -54,6 +54,43 @@ describe('AddStudentModal duration + down payment', () => {
     expect(payload.branch).toBe('b1');
   });
 
+  it('renders checkbox software selection for a 3+ month configured course and submits canonical list', async () => {
+    const course = {
+      id: 'civil18', title: 'Certified Courses in Civil CAD - AutoCAD + Any Two', code: 'CIVIL-18',
+      duration_months: 3, software_options: ['AutoCAD', 'Master Revit', 'Microsoft Project (MSP)', 'Primavera', 'Estimation & Costing', 'Navisworks', 'BIM 360 (Design)'],
+      mandatory_softwares: ['AutoCAD'], selectable_software_count: 2, domain_options: [], mandatory_domains: [], selectable_domain_count: null,
+    };
+    render(<AddStudentModal open onClose={() => {}} onCreated={() => {}} branches={[{ id: 'b1', name: 'A', code: 'A' }]} courses={[course]} batches={[]} defaultBranchId="b1" />);
+    fireEvent.change(screen.getByLabelText(/First Name/i), { target: { value: 'Asha' } });
+    fireEvent.change(screen.getByLabelText(/Email/i), { target: { value: 'a@x.com' } });
+    // select target course -> reset + render checkboxes
+    fireEvent.mouseDown(screen.getByLabelText(/Target Course/i));
+    const option = await screen.findByRole('option', { name: /Certified Courses in Civil CAD/i });
+    fireEvent.click(option);
+    // mandatory AutoCAD pre-checked + locked
+    const autoCAD = screen.getByLabelText('AutoCAD');
+    expect(autoCAD.checked).toBe(true);
+    expect(autoCAD.disabled).toBe(true);
+    expect(screen.getByText(/Select any 2 softwares \(0\/2 selected\)/i)).toBeTruthy();
+    // submit blocked until count satisfied
+    const submit = screen.getByRole('button', { name: /Create Student/i });
+    expect(submit.disabled).toBe(true);
+    // pick 2
+    fireEvent.click(screen.getByLabelText('Master Revit'));
+    fireEvent.click(screen.getByLabelText('Navisworks'));
+    await waitFor(() => expect(screen.getByText(/Select any 2 softwares \(2\/2 selected\)/i)).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: /Create Student/i }));
+    await waitFor(() => expect(apiMock.post).toHaveBeenCalled());
+    const payload = apiMock.post.mock.calls[0][1];
+    expect(payload.softwares).toEqual(['Master Revit', 'Navisworks']);
+    expect(payload.domains).toEqual([]);
+  });
+
+  it('keeps comma/+ free-text fallback for courses without checkbox config', async () => {
+    render(<AddStudentModal open onClose={() => {}} onCreated={() => {}} branches={[{ id: 'b1', name: 'A', code: 'A' }]} courses={[{ id: 'c', title: 'X', code: 'X', duration_months: 1, software_options: [] }]} batches={[]} defaultBranchId="b1" />);
+    expect(screen.getByLabelText(/Softwares/i)).toBeTruthy();
+  });
+
   it('rejects down payment above agreed fee', async () => {
     render(<AddStudentModal open onClose={() => {}} onCreated={() => {}} branches={[{ id: 'b1', name: 'A', code: 'A' }]} courses={[]} batches={[]} defaultBranchId="b1" />);
     fireEvent.change(screen.getByLabelText(/First Name/i), { target: { value: 'Asha' } });

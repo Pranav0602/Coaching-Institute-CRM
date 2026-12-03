@@ -551,16 +551,17 @@ class UserService:
 
         enrolment = None
         if batch is not None:
-            enrolment = EnrolmentService.enrol_student(
-                actor=actor,
-                data={
-                    "student": user,
-                    "course": course,
-                    "batch": batch,
-                    "softwares": payload.get("softwares") or [],
-                },
-                ip_address=ip_address,
-            )
+                enrolment = EnrolmentService.enrol_student(
+                    actor=actor,
+                    data={
+                        "student": user,
+                        "course": course,
+                        "batch": batch,
+                        "softwares": payload.get("softwares") or [],
+                        "domains": payload.get("domains") or None,
+                    },
+                    ip_address=ip_address,
+                )
 
         audit.record_audit(
             actor=actor,

@@ -10,6 +10,7 @@ import {
   INSTALLMENT_DURATIONS, DOWN_PAYMENT_MODES, buildSchedulePreview, remainingFee,
   numInstallmentsForDuration, todayStr,
 } from './installmentSchedule';
+import { CourseSoftwareSelector, softwareSelectionValid } from './CourseSoftwareSelector';
 
 const EMPTY_FORM = {
   first_name: '',
@@ -60,6 +61,9 @@ export const AddStudentModal = ({
   const [form, setForm] = useState(EMPTY_FORM);
   const [error, setError] = useState(null);
   const [submitting, setSubmitting] = useState(false);
+  // structured checkbox software + domain selection for checkbox-configured courses
+  const [selectedSoftwares, setSelectedSoftwares] = useState([]);
+  const [selectedDomains, setSelectedDomains] = useState([]);
 
   // ---- duration-driven installment scheduling + down payment ---------------
   const [installmentDuration, setInstallmentDuration] = useState('MONTHLY');
@@ -97,6 +101,10 @@ export const AddStudentModal = ({
     () => courses.find((c) => String(c.id) === String(form.course)),
     [courses, form.course],
   );
+  const softwareCheckbox = !!selectedCourse?.software_options?.length;
+  const domainCheckbox = !!selectedCourse?.domain_options?.length;
+  const checkboxSelection = softwareCheckbox || domainCheckbox;
+  const softwareValid = softwareSelectionValid(selectedCourse, selectedSoftwares, selectedDomains);
   const durationMonths = selectedCourse?.duration_months || null;
   const autoCount = numInstallmentsForDuration(durationMonths, installmentDuration, 1);
   const effectiveCount = numInstallments !== '' ? Math.max(1, Number(numInstallments) || 1) : autoCount;
@@ -131,6 +139,10 @@ export const AddStudentModal = ({
     if (!form.email.trim()) { setError('Email is required.'); return; }
     if (!downPaymentValid) { setError('Down payment must be between 0 and the agreed fee.'); return; }
     if (!firstPaymentDate) { setError('First payment date is required.'); return; }
+    if (checkboxSelection && !softwareValid) {
+      setError('Please select the required number of softwares' + (domainCheckbox ? ' and domains' : '') + ' before submitting.');
+      return;
+    }
     setSubmitting(true);
     setError(null);
     try {
@@ -139,6 +151,10 @@ export const AddStudentModal = ({
       );
       if (typeof payload.softwares === 'string') {
         payload.softwares = payload.softwares.split(/[,+]/).map((item) => item.trim()).filter(Boolean);
+      }
+      if (checkboxSelection) {
+        if (softwareCheckbox) payload.softwares = selectedSoftwares;
+        payload.domains = selectedDomains;
       }
       if (payload.agreed_fee !== undefined) payload.agreed_fee = Number(payload.agreed_fee || 0);
       // duration-driven schedule + down payment (backend recomputes + validates)
@@ -193,7 +209,18 @@ export const AddStudentModal = ({
             </TextField>
           </Grid>
           <Grid item xs={12} sm={6}>
-            <TextField select label="Target Course" fullWidth value={form.course} onChange={(e) => setForm((prev) => ({ ...prev, course: e.target.value, batch: '' }))}>
+            <TextField
+              select
+              label="Target Course"
+              fullWidth
+              value={form.course}
+              onChange={(e) => {
+                setForm((prev) => ({ ...prev, course: e.target.value, batch: '', softwares: '' }));
+                // Reset selected softwares whenever Target Course changes.
+                setSelectedSoftwares([]);
+                setSelectedDomains([]);
+              }}
+            >
               <MenuItem value="">— Assign later —</MenuItem>
               {availableCourses.map((c) => <MenuItem key={c.id} value={c.id}>{c.title} ({c.code})</MenuItem>)}
             </TextField>
@@ -206,7 +233,20 @@ export const AddStudentModal = ({
           </Grid>
           <Grid item xs={12} sm={6}><TextField label="REG NO" fullWidth value={form.reg_no} onChange={setField('reg_no')} helperText="Leave blank to auto-generate." /></Grid>
           <Grid item xs={12} sm={6}><TextField label="College Name" fullWidth value={form.college_name} onChange={setField('college_name')} helperText="Optional. The student's college." /></Grid>
-          <Grid item xs={12}><TextField label="Softwares" fullWidth value={form.softwares} onChange={setField('softwares')} helperText="Software(s) for this course enrolment, separated by commas or + (e.g. AutoCAD, SolidWorks)." /></Grid>
+          <Grid item xs={12}>
+            {checkboxSelection ? (
+              <CourseSoftwareSelector
+                course={selectedCourse}
+                value={selectedSoftwares}
+                onChange={setSelectedSoftwares}
+                domains={selectedDomains}
+                onDomainsChange={setSelectedDomains}
+                showSoftware={softwareCheckbox}
+              />
+            ) : (
+              <TextField label="Softwares" fullWidth value={form.softwares} onChange={setField('softwares')} helperText="Software(s) for this course enrolment, separated by commas or + (e.g. AutoCAD, SolidWorks)." />
+            )}
+          </Grid>
         </Grid>
 
         <Typography variant="overline" color="text.secondary" sx={{ fontWeight: 700 }}>Parent / guardian</Typography>
@@ -302,7 +342,7 @@ export const AddStudentModal = ({
       </DialogContent>
       <DialogActions sx={{ px: 3, pb: 2 }}>
         <Button onClick={onClose} disabled={submitting}>Cancel</Button>
-        <Button variant="contained" onClick={handleSubmit} disabled={submitting || !downPaymentValid} startIcon={submitting ? <CircularProgress size={16} color="inherit" /> : null}>
+        <Button variant="contained" onClick={handleSubmit} disabled={submitting || !downPaymentValid || (checkboxSelection && !softwareValid)} startIcon={submitting ? <CircularProgress size={16} color="inherit" /> : null}>
           {submitting ? 'Creating…' : 'Create Student'}
         </Button>
       </DialogActions>

@@ -20,6 +20,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import Q
 
 from academics.models import Batch, CourseEnrolment
+from academics.services.software_selection import normalize_and_validate_softwares
 from accounts.models import Role, User
 from institute_crm import audit
 from institute_crm.exceptions import ConflictError, NotFoundError, ValidationFailed
@@ -185,13 +186,19 @@ class EnrolmentService:
         EnrolmentService._assert_no_live_enrolment(student, course)
         EnrolmentService._assert_capacity(batch)
 
+        softwares = normalize_and_validate_softwares(
+            course,
+            data.get("softwares"),
+            data.get("domains"),
+        )
+
         try:
             enrolment = CourseEnrolment.objects.create(
                 student=student,
                 course=course,
                 batch=batch,
                 status=data.get("status") or EnrolmentService._default_status(batch),
-                softwares=data.get("softwares") or [],
+                softwares=softwares,
             )
         except IntegrityError as exc:
             # partial unique constraint: one live enrolment per student + course.
@@ -212,6 +219,7 @@ class EnrolmentService:
                 "student": str(student.pk),
                 "course": str(course.pk),
                 "batch": str(batch.pk),
+                "softwares": list(enrolment.softwares or []),
             },
             ip_address=ip_address,
         )
@@ -358,6 +366,9 @@ class EnrolmentService:
         status: str | None = None,
         batch_provided: bool = False,
         status_provided: bool = False,
+        softwares=None,
+        softwares_provided: bool = False,
+        domains=None,
         ip_address: str | None = None,
     ) -> CourseEnrolment:
         """Correct an existing enrolment's batch and/or status (profile staff).
@@ -485,12 +496,23 @@ class EnrolmentService:
 
         previous_batch_id = enrolment.batch_id
         previous_status = current_status
-        softwares = list(enrolment.softwares or [])
+        existing_softwares = list(enrolment.softwares or [])
+
+        # ---- softwares (validated against the course's checkbox rules)
+        if softwares_provided:
+            new_softwares = normalize_and_validate_softwares(course, softwares, domains)
+        else:
+            new_softwares = existing_softwares
+        softwares_changed = list(new_softwares) != existing_softwares
 
         if not batch_changed:
             # ---- status-only change in place (history retained)
             enrolment.status = new_status
-            enrolment.save(update_fields=["status"])
+            fields = ["status"]
+            if softwares_changed:
+                enrolment.softwares = new_softwares
+                fields.append("softwares")
+            enrolment.save(update_fields=fields)
             result = enrolment
         else:
             # ---- batch correction: preserve history. Close original, open new.
@@ -502,7 +524,7 @@ class EnrolmentService:
                     course=course,
                     batch=target_batch,
                     status=new_status,
-                    softwares=softwares,
+                    softwares=new_softwares,
                 )
             except IntegrityError as exc:
                 raise ConflictError(
@@ -520,6 +542,7 @@ class EnrolmentService:
             changes={
                 "batch": {"from": str(previous_batch_id), "to": str(target_batch.pk)},
                 "status": {"from": previous_status, "to": new_status},
+                "softwares": {"from": existing_softwares, "to": list(new_softwares)},
                 "transferred_from_enrolment": str(enrolment.pk) if batch_changed else None,
                 "student": str(student.pk),
             },
@@ -566,6 +589,7 @@ class EnrolmentService:
         batch = payload.pop("batch", None)
         status = payload.pop("status", None)
         softwares = payload.pop("softwares", None)
+        raw_domains = payload.pop("domains", None)
 
         if batch is not None and batch.pk != enrolment.batch_id:
             enrolment = EnrolmentService.transfer_batch(
@@ -575,17 +599,21 @@ class EnrolmentService:
             enrolment = EnrolmentService.set_status(
                 actor=actor, enrolment=enrolment, status=status, ip_address=ip_address
             )
-        if softwares is not None and softwares != enrolment.softwares:
-            previous = enrolment.softwares
-            enrolment.softwares = softwares
-            enrolment.save(update_fields=["softwares"])
-            audit.record_audit(
-                actor=actor,
-                action=audit.UPDATE,
-                instance=enrolment,
-                changes={"softwares": {"from": previous, "to": softwares}},
-                ip_address=ip_address,
+        if softwares is not None:
+            normalized = normalize_and_validate_softwares(
+                enrolment.course, softwares, raw_domains
             )
+            if normalized != list(enrolment.softwares or []):
+                previous = list(enrolment.softwares or [])
+                enrolment.softwares = normalized
+                enrolment.save(update_fields=["softwares"])
+                audit.record_audit(
+                    actor=actor,
+                    action=audit.UPDATE,
+                    instance=enrolment,
+                    changes={"softwares": {"from": previous, "to": normalized}},
+                    ip_address=ip_address,
+                )
         return enrolment
 
     @staticmethod

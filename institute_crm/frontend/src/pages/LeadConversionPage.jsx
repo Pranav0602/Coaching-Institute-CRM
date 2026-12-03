@@ -8,6 +8,7 @@ import { Refresh, CheckCircle } from '@mui/icons-material';
 import api from '../services/api';
 import { STAGE_COLORS } from '../constants/pipeline';
 import { LeadCard } from '../components/leads/LeadCard';
+import { CourseSoftwareSelector, softwareSelectionValid } from '../components/students/CourseSoftwareSelector';
 import { useBranch } from '../context/BranchContext';
 import {
   INSTALLMENT_DURATIONS, DOWN_PAYMENT_MODES, buildSchedulePreview, remainingFee, todayStr,
@@ -28,6 +29,8 @@ export const LeadConversionPage = () => {
     installment_duration: 'MONTHLY', first_payment_date: todayStr(),
     down_payment: 0, down_payment_mode: 'CASH', down_payment_reference: '',
   });
+  const [selectedSoftwares, setSelectedSoftwares] = useState([]);
+  const [selectedDomains, setSelectedDomains] = useState([]);
 
   // Branch scope comes solely from the top-nav selection; no per-section branch filter.
   const { selectedBranchId, isSuperAdmin } = useBranch() || {};
@@ -105,6 +108,10 @@ export const LeadConversionPage = () => {
 
   // duration-driven preview for conversion dialog
   const convertCourse = useMemo(() => courses.find(c => String(c.id) === String(convertForm.course_id)), [courses, convertForm.course_id]);
+  const softwareCheckbox = !!convertCourse?.software_options?.length;
+  const domainCheckbox = !!convertCourse?.domain_options?.length;
+  const checkboxSelection = softwareCheckbox || domainCheckbox;
+  const softwareValid = softwareSelectionValid(convertCourse, selectedSoftwares, selectedDomains);
   const schedulePreview = useMemo(() => buildSchedulePreview({
     agreedFee: Number(convertForm.agreed_fee || 0),
     downPayment: Number(convertForm.down_payment || 0),
@@ -127,6 +134,10 @@ export const LeadConversionPage = () => {
           down_payment_mode: convertForm.down_payment_mode,
         };
         if (convertForm.down_payment_reference.trim()) payload.down_payment_reference = convertForm.down_payment_reference.trim();
+        if (checkboxSelection) {
+          payload.softwares = selectedSoftwares;
+          payload.domains = selectedDomains;
+        }
         await api.post(`/crm/leads/${selectedLead.id}/convert/`, payload);
       }
     } catch (e) {
@@ -173,6 +184,8 @@ export const LeadConversionPage = () => {
                     installment_duration: 'MONTHLY', first_payment_date: todayStr(),
                     down_payment: 0, down_payment_mode: 'CASH', down_payment_reference: '',
                   });
+                  setSelectedSoftwares([]);
+                  setSelectedDomains([]);
                   setOpenConvert(true);
                 }}
                 onStageChange={async (l, newStage) => {
@@ -200,7 +213,7 @@ export const LeadConversionPage = () => {
             Converting <strong>{selectedLead?.name}</strong> ({selectedLead?.branch}) will create a Student User Account, provision login, and assign a batch.
           </Typography>
           <Stack spacing={2}>
-            <TextField select label="Select Course" fullWidth value={convertForm.course_id} onChange={(e) => setConvertForm({ ...convertForm, course_id: e.target.value })}>
+            <TextField select label="Select Course" fullWidth value={convertForm.course_id} onChange={(e) => { setConvertForm({ ...convertForm, course_id: e.target.value }); setSelectedSoftwares([]); setSelectedDomains([]); }}>
               {courses.length > 0 ? courses.map(c => <MenuItem key={c.id} value={c.id}>{c.title} ({c.code})</MenuItem>) : <MenuItem value="">Select a course</MenuItem>}
             </TextField>
             <TextField select label="Select Batch Section" fullWidth value={convertForm.batch_id} onChange={(e) => setConvertForm({ ...convertForm, batch_id: e.target.value })}>
@@ -218,6 +231,17 @@ export const LeadConversionPage = () => {
             </TextField>
             <TextField label="Reference Number" fullWidth value={convertForm.down_payment_reference} onChange={(e) => setConvertForm({ ...convertForm, down_payment_reference: e.target.value })} disabled={Number(convertForm.down_payment || 0) <= 0} />
 
+            {checkboxSelection && (
+              <CourseSoftwareSelector
+                course={convertCourse}
+                value={selectedSoftwares}
+                onChange={setSelectedSoftwares}
+                domains={selectedDomains}
+                onDomainsChange={setSelectedDomains}
+                showSoftware={softwareCheckbox}
+              />
+            )}
+
             <Typography variant="body2"><strong>Remaining / Pending Fee to Schedule:</strong> ₹{remainingFee(Number(convertForm.agreed_fee || 0), Number(convertForm.down_payment || 0)).toFixed(2)}</Typography>
 
             {schedulePreview.length > 0 && (
@@ -233,7 +257,7 @@ export const LeadConversionPage = () => {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setOpenConvert(false)}>Cancel</Button>
-          <Button variant="contained" color="success" onClick={handleConvertLead} startIcon={<CheckCircle />}>Confirm Admission</Button>
+          <Button variant="contained" color="success" onClick={handleConvertLead} startIcon={<CheckCircle />} disabled={checkboxSelection && !softwareValid}>Confirm Admission</Button>
         </DialogActions>
       </Dialog>
 

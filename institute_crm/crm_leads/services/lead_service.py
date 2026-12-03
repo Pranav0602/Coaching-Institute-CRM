@@ -12,8 +12,10 @@ from users_profiles.models import StudentProfile
 from crm_leads.models import Lead, Admission
 from crm_leads.serializers import LeadSerializer
 from academics.models import Course, Batch, CourseEnrolment
+from academics.services.software_selection import normalize_and_validate_softwares
 from finance.models import FeeStructure, Installment, StudentFeePlan
 from aws_services.cognito_service import cognito_service, is_cognito_enabled
+from institute_crm import audit
 from aws_services.ses_sns_service import notification_service
 
 logger = logging.getLogger('institute_crm.leads')
@@ -25,7 +27,7 @@ class LeadService:
         lead_id, course_id, batch_id, agreed_fee, created_by_user,
         installment_duration=None, down_payment=0, down_payment_mode='CASH',
         down_payment_reference=None, first_payment_date=None, num_installments=None,
-        installments=None,
+        installments=None, softwares=None, domains=None,
     ):
         """
         Automated Lead Conversion Workflow:
@@ -89,12 +91,31 @@ class LeadService:
             agreed_fee=agreed_fee_decimal,
         )
 
-        # 5. Course Enrolment
+        # 5. Course Enrolment. Enforce checkbox software-selection rules when
+        # `softwares` are submitted; persist the combined normalized list.
+        if softwares is not None:
+            normalized_softwares = normalize_and_validate_softwares(
+                course, softwares, domains
+            )
+        else:
+            normalized_softwares = []
         enrolment = CourseEnrolment.objects.create(
             student=student_user,
             course=course,
             batch=batch,
-            status='ACTIVE'
+            status='ACTIVE',
+            softwares=normalized_softwares,
+        )
+        audit.record_audit(
+            actor=created_by_user,
+            action=audit.CREATE,
+            instance=enrolment,
+            changes={
+                "student": str(student_user.pk),
+                "course": str(course.pk),
+                "batch": str(batch.pk),
+                "softwares": list(enrolment.softwares or []),
+            },
         )
 
         # 6. Admission record
@@ -186,6 +207,24 @@ class LeadService:
             "admission_number": admission.admission_number,
             "temporary_password": temp_password
         }
+
+    @staticmethod
+    @transaction.atomic
+    def convert_lead(
+        lead_id, course_id, batch_id, agreed_fee, created_by_user,
+        softwares=None, domains=None, **kwargs,
+    ):
+        """Alias matching the documented name; forwards to ``convert_lead_to_student``."""
+        return LeadService.convert_lead_to_student(
+            lead_id=lead_id,
+            course_id=course_id,
+            batch_id=batch_id,
+            agreed_fee=agreed_fee,
+            created_by_user=created_by_user,
+            softwares=softwares,
+            domains=domains,
+            **kwargs,
+        )
 
     @staticmethod
     @transaction.atomic

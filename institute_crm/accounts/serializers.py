@@ -143,6 +143,11 @@ class StudentCreateSerializer(serializers.Serializer):
     softwares = serializers.ListField(
         child=serializers.CharField(allow_blank=False), required=False
     )
+    # Optional explicit domain selections (Mechanical PGD); validated independently
+    # and persisted combined into ``CourseEnrolment.softwares``.
+    domains = serializers.ListField(
+        child=serializers.CharField(allow_blank=False), required=False
+    )
 
     # fee terms (INR). `agreed_fee` is the agreed/billed fee. No discount /
     # concession / scholarship adjustments on the student profile.
@@ -178,6 +183,40 @@ class StudentCreateSerializer(serializers.Serializer):
         if User.objects.filter(email__iexact=value, is_deleted=False).exists():
             raise serializers.ValidationError("A user with this email already exists.")
         return value
+
+    def validate(self, attrs):
+        # Enforce checkbox software-selection rules when a course is resolvable
+        # and softwares are submitted. UserService.create_student re-validates
+        # authoritatively; this gives clean field-level 400s early.
+        softwares = attrs.get('softwares')
+        if softwares is not None:
+            course = self._resolve_course(attrs)
+            if course is not None:
+                from academics.services.software_selection import normalize_and_validate_softwares
+                from institute_crm.exceptions import ValidationFailed
+
+                try:
+                    normalize_and_validate_softwares(
+                        course, softwares, attrs.get('domains')
+                    )
+                except ValidationFailed as exc:
+                    if exc.field_errors:
+                        raise serializers.ValidationError(exc.field_errors)
+                    raise serializers.ValidationError({'softwares': [exc.message]})
+        return attrs
+
+    def _resolve_course(self, attrs):
+        from academics.models import Batch, Course
+
+        course_id = attrs.get('course')
+        if course_id:
+            return Course.objects.filter(pk=course_id, is_deleted=False).first()
+        batch_id = attrs.get('batch')
+        if batch_id:
+            batch = Batch.objects.filter(pk=batch_id, is_deleted=False).select_related('course').first()
+            if batch is not None:
+                return batch.course
+        return None
 
 
 class AuditLogSerializer(serializers.ModelSerializer):
