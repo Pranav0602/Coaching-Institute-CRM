@@ -80,7 +80,6 @@ export const StudentsPage = () => {
     { label: 'Active Students', value: 0 },
     { label: 'Recently Enrolled', value: 0, note: 'Last 30 days', color: 'success.main' },
     { label: 'Cancelled Admissions', value: 0 },
-    { label: 'Branches', value: 0 },
   ]);
   const [courses, setCourses] = useState([]);
   const [batches, setBatches] = useState([]);
@@ -222,7 +221,6 @@ export const StudentsPage = () => {
           { label: 'Active Students', value: d.active_count ?? 0 },
           { label: 'Recently Enrolled', value: d.recent_count ?? 0, note: 'Last 30 days', color: 'success.main' },
           { label: 'Cancelled Admissions', value: d.cancelled_count ?? 0 },
-          { label: 'Branches', value: isSuperAdmin ? (selectedBranchId ? 1 : 0) : 1 },
         ]);
       })
       .catch(() => { /* metrics are best-effort */ });
@@ -249,6 +247,8 @@ export const StudentsPage = () => {
   }, [searchParams, setSearchParams]);
 
   const filteredRows = rows; // server-side filtering; no client re-filter
+
+  const metricCards = [...metrics, { label: 'Batches', value: batches.length }];
 
   const filterBatches = useMemo(
     () => batches.filter((b) => {
@@ -314,7 +314,7 @@ export const StudentsPage = () => {
         </Card>
       )}
 
-      {!error && <MetricCards items={loading ? metrics.map((m) => ({ ...m, value: '—' })) : metrics} />}
+      {!error && <MetricCards items={loading ? metricCards.map((m) => ({ ...m, value: '—' })) : metricCards} />}
 
       <Paper sx={{ p: 2, mb: 2, borderRadius: 3 }}>
         <Grid container spacing={2}>
