@@ -57,10 +57,11 @@ class UserSerializer(serializers.ModelSerializer):
             'branch_name', 'branch_code', 'cognito_sub',
             'profile_picture', 'profile_photo_url',
             'is_active', 'date_joined', 'last_login', 'password_changed_at',
-            'password',
+            'password', 'must_change_password',
         ]
         read_only_fields = [
             'id', 'date_joined', 'last_login', 'cognito_sub', 'password_changed_at',
+            'must_change_password',
         ]
 
     def get_full_name(self, obj: User) -> str:

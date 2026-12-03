@@ -27,6 +27,16 @@ def _bool_param(raw):
     return raw.lower() in ('1', 'true', 'yes')
 
 
+def _is_student_deleter(actor):
+    """Super admin or branch admin may delete any student."""
+    return bool(
+        actor and actor.is_authenticated and (
+            actor.is_superuser
+            or (actor.role and actor.role.code in (Role.SUPER_ADMIN, Role.BRANCH_ADMIN))
+        )
+    )
+
+
 def _open_offers_in_scope(actor):
     """All active OPEN job offers (targets prefetched) for placement summary.
 
@@ -136,22 +146,32 @@ class StudentProfileViewSet(viewsets.ModelViewSet):
         )
 
     def destroy(self, request, *args, **kwargs):
-        """Remove a cancelled-admission student from active views.
+        """Delete a student from active views (soft delete; history retained).
 
-        Server-enforced: reception desk or admin, branch scope, eligible
-        cancelled-admission record only, explicit confirmation required.
-        Soft-delete - nothing is hard-erased; history and audit are retained.
+        Role check first (does not reveal whether the record exists).
+        * Super admin + branch admin: delete ANY student (not just cancelled).
+        * Receptionist (legacy path): remove an eligible cancelled-admission record.
+        Branch scope + explicit confirmation are always re-validated server-side.
+        Nothing is hard-erased; history, enrolment, fee-plan and audit retained.
         """
-        # Role check first (does not reveal whether the record exists).
-        ProfileService.assert_student_admin(request.user)
-        profile = self.get_object()
         data = request.data if isinstance(request.data, dict) else {}
-        ProfileService.delete_cancelled_student(
-            actor=request.user,
-            profile=profile,
-            reason=data.get('reason') or data.get('deletion_reason'),
-            confirm=bool(data.get('confirm') or data.get('confirmed')),
-        )
+        confirm = bool(data.get('confirm') or data.get('confirmed'))
+        reason = data.get('reason') or data.get('deletion_reason')
+
+        if _is_student_deleter(request.user):
+            # Role check first (does not reveal whether the record exists).
+            ProfileService.assert_student_deleter(request.user)
+            profile = self.get_object()
+            ProfileService.delete_student(
+                actor=request.user, profile=profile, reason=reason, confirm=confirm,
+            )
+        else:
+            # Role check first (does not reveal whether the record exists).
+            ProfileService.assert_student_admin(request.user)
+            profile = self.get_object()
+            ProfileService.delete_cancelled_student(
+                actor=request.user, profile=profile, reason=reason, confirm=confirm,
+            )
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     def assign_batch(self, request, pk=None):

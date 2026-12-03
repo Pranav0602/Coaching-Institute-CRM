@@ -18,5 +18,6 @@ Conventions every service module in this project follows:
 from accounts.services.auth_service import AuthService
 from accounts.services.branch_service import BranchService
 from accounts.services.user_service import UserService
+from accounts.services.welcome_email import WelcomeEmailService
 
-__all__ = ["AuthService", "BranchService", "UserService"]
+__all__ = ["AuthService", "BranchService", "UserService", "WelcomeEmailService"]

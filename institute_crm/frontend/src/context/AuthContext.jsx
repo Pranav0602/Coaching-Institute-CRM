@@ -74,6 +74,17 @@ export const AuthProvider = ({ children }) => {
     setThemeMode((prev) => (prev === 'dark' ? 'light' : 'dark'));
   };
 
+  // Re-fetch session (e.g. clear `must_change_password` after a password change).
+  const refreshUser = async () => {
+    try {
+      const res = await api.get('/accounts/auth/me/');
+      const userData = res?.data ?? res;
+      if (!userData || typeof userData !== 'object') return;
+      setUser(userData);
+      localStorage.setItem('user', JSON.stringify(userData));
+    } catch { /* keep current session */ }
+  };
+
   const login = async (username, password) => {
     try {
       // 60s timeout (not the global 15s): on a cold Render instance the first
@@ -126,6 +137,7 @@ export const AuthProvider = ({ children }) => {
         activeRole,
         login,
         logout,
+        refreshUser,
         switchRole,
         themeMode,
         toggleTheme,

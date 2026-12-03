@@ -28,6 +28,7 @@ import { PipelineStagePage } from './pages/pipeline/PipelineStagePage';
 import { FollowUpsPage } from './pages/FollowUpsPage';
 import { LeadConversionPage } from './pages/LeadConversionPage';
 import { ProfilePage } from './pages/ProfilePage';
+import { ChangePasswordPage } from './pages/ChangePasswordPage';
 import { KnowledgeBasePage } from './pages/KnowledgeBasePage';
 import { CourseSyllabiPage } from './pages/CourseSyllabiPage';
 import { NotificationsPage } from './pages/NotificationsPage';
@@ -81,7 +82,7 @@ export const RequireRole = ({ children, allowed }) => {
 };
 
 const AppContent = () => {
-  const { isAuthenticated, themeMode } = useAuth();
+  const { isAuthenticated, user, themeMode } = useAuth();
   const theme = getAppTheme(themeMode);
   const [authViewMode, setAuthViewMode] = useState('landing'); // 'landing' | 'login' | 'enquiry'
 
@@ -96,6 +97,9 @@ const AppContent = () => {
         ) : (
           <LandingPage onOpenLogin={() => setAuthViewMode('login')} onOpenEnquiry={() => setAuthViewMode('enquiry')} />
         )
+      ) : user?.must_change_password ? (
+        // First-login requirement: replace the temporary password before anything else.
+        <ChangePasswordPage forceFirstLogin />
       ) : (
         <MainLayout>
           <Routes>

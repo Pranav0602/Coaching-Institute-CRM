@@ -498,8 +498,14 @@ class ProfileService:
 
     # ------------------------------------------------- cancellation & removal
 
-    #: Roles allowed to cancel an admission / remove a cancelled-admission student.
+    #: Roles allowed to remove a cancelled-admission student (legacy path).
     STUDENT_CANCELLERS = (Role.RECEPTIONIST, Role.BRANCH_ADMIN, Role.SUPER_ADMIN)
+
+    #: Roles allowed to cancel an admission: receptionist (receptionist student directory) only.
+    ADMISSION_CANCELLERS = (Role.RECEPTIONIST,)
+
+    #: Roles allowed to delete a student: super admin + branch admin (any student).
+    STUDENT_DELETERS = (Role.SUPER_ADMIN, Role.BRANCH_ADMIN)
 
     @staticmethod
     def cancellation_blocked_reason(profile: StudentProfile) -> str | None:
@@ -538,6 +544,33 @@ class ProfileService:
         ProfileService._assert_student_admin(actor)
 
     @staticmethod
+    def assert_student_canceller(actor: User) -> None:
+        """Cancel admission: receptionist (receptionist student directory) only."""
+        from institute_crm.exceptions import PermissionDeniedError
+
+        if not (actor and actor.is_authenticated):
+            raise PermissionDeniedError('Authentication is required.', code='not_authenticated')
+        if actor.role_code not in ProfileService.ADMISSION_CANCELLERS:
+            raise PermissionDeniedError(
+                'Only the reception desk can cancel an admission.',
+                code='role_not_permitted',
+            )
+
+    @staticmethod
+    def assert_student_deleter(actor: User) -> None:
+        """Delete a student: super admin or branch admin only."""
+        from institute_crm.exceptions import PermissionDeniedError
+        from institute_crm.scoping import assert_role
+
+        if not (actor and actor.is_authenticated):
+            raise PermissionDeniedError('Authentication is required.', code='not_authenticated')
+        assert_role(
+            actor,
+            ProfileService.STUDENT_DELETERS,
+            message='Only a super admin or branch admin can delete a student.',
+        )
+
+    @staticmethod
     def _assert_student_admin(actor: User) -> None:
         from institute_crm.exceptions import PermissionDeniedError
         from institute_crm.scoping import assert_role
@@ -574,7 +607,7 @@ class ProfileService:
         from institute_crm import audit
         from institute_crm.exceptions import ConflictError
 
-        ProfileService._assert_student_admin(actor)
+        ProfileService.assert_student_canceller(actor)
         ProfileService._assert_profile_in_scope(actor, profile)
 
         if profile.is_deleted:
@@ -670,6 +703,65 @@ class ProfileService:
                 'reason': clean_reason,
                 'admission_status': profile.admission_status,
                 'cancellation_reason': profile.cancellation_reason,
+            },
+        )
+        return profile
+
+
+    @staticmethod
+    @transaction.atomic
+    def delete_student(
+        *, actor: User, profile: StudentProfile,
+        reason: str | None = None, confirm: bool = False,
+    ) -> StudentProfile:
+        """Delete any student from active views (soft delete; history retained).
+
+        For super admin + branch admin. NOT limited to cancelled admissions or
+        non-enrolled students. Role + branch scope + explicit confirmation are
+        re-validated server-side. Nothing is hard-erased: profile, enrolment,
+        fee-plan and audit history remain for audit; the student + account are
+        hidden. Branch isolation preserved (no cross-branch access).
+        """
+        from institute_crm import audit
+        from institute_crm.exceptions import NotFoundError, ValidationFailed
+
+        ProfileService.assert_student_deleter(actor)
+        ProfileService._assert_profile_in_scope(actor, profile)
+
+        if profile.is_deleted:
+            raise NotFoundError('Student not found.')
+
+        if not confirm:
+            raise ValidationFailed(
+                'Deletion must be confirmed.',
+                field_errors={'confirm': ['Confirm removal before deleting.']},
+                code='confirmation_required',
+            )
+
+        clean_reason = (reason or '').strip() or None
+        profile.deletion_reason = clean_reason
+        profile.deleted_by_id = actor.pk
+        profile.soft_delete()
+        profile.save(update_fields=['deletion_reason', 'deleted_by'])
+
+        user = profile.user
+        user.is_deleted = True
+        user.is_active = False
+        user.save(update_fields=['is_deleted', 'is_active'])
+
+        audit.record_audit(
+            actor=actor,
+            action=audit.DELETE,
+            instance=profile,
+            model_name='StudentProfile',
+            changes={
+                'soft_delete': True,
+                'student': user.username,
+                'reg_no': profile.reg_no,
+                'reason': clean_reason,
+                'admission_status': profile.admission_status,
+                'cancellation_reason': profile.cancellation_reason,
+                'had_live_enrolment': bool(profile.has_live_enrolment),
             },
         )
         return profile

@@ -32,7 +32,6 @@ const EMPTY_FORM = {
   agreed_fee: '',
   fee_notes: '',
   username: '',
-  password: 'Welcome@123',
 };
 
 const errorMessage = (err) => {
@@ -337,7 +336,11 @@ export const AddStudentModal = ({
         <Typography variant="overline" color="text.secondary" sx={{ fontWeight: 700 }}>Initial system access</Typography>
         <Grid container spacing={2} sx={{ mt: 0.5 }}>
           <Grid item xs={12} sm={6}><TextField label="Username" fullWidth value={form.username} onChange={setField('username')} helperText="Leave blank to auto-generate." /></Grid>
-          <Grid item xs={12} sm={6}><TextField label="Temporary Password" fullWidth value={form.password} onChange={setField('password')} /></Grid>
+          <Grid item xs={12} sm={6}>
+            <Alert severity="info" sx={{ height: '100%', display: 'flex', alignItems: 'center' }}>
+              A strong temporary password is generated securely on the server. It is emailed to the student, never shown here, and the student must set a new password on first sign-in.
+            </Alert>
+          </Grid>
         </Grid>
       </DialogContent>
       <DialogActions sx={{ px: 3, pb: 2 }}>

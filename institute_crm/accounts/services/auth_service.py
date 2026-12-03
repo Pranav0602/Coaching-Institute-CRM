@@ -413,6 +413,10 @@ class AuthService:
 
         user.set_password(new_password)
         user.mark_password_changed()
+        # First-login requirement satisfied: the user has replaced any temporary
+        # password with their own. No plaintext credential is stored.
+        user.must_change_password = False
+        user.save(update_fields=["must_change_password"])
 
         AuthService._sync_cognito_password(user=user, new_password=new_password)
 
@@ -542,6 +546,10 @@ class AuthService:
             AuthService.validate_password_strength(new_password, user=user)
             user.set_password(new_password)
             user.mark_password_changed()
+            # A recovery reset replaces any temporary password; satisfy the
+            # first-login requirement. No plaintext credential is stored.
+            user.must_change_password = False
+            user.save(update_fields=["must_change_password"])
             AuthService._sync_cognito_password(user=user, new_password=new_password)
             audit.record_audit(
                 actor=None,

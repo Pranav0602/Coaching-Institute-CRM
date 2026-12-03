@@ -1,4 +1,5 @@
 from rest_framework.permissions import BasePermission
+from rest_framework.exceptions import PermissionDenied
 from accounts.models import Role
 
 #: Roles that run the front desk and the lead pipeline. ``ADMISSION_COUNSELOR`` is kept
@@ -115,3 +116,42 @@ class IsReceptionist(BasePermission):
         return bool(request.user and request.user.is_authenticated and request.user.role and (
             request.user.role.code in [Role.SUPER_ADMIN, Role.BRANCH_ADMIN, *LEAD_DESK_ROLES]
         ))
+
+
+class RequirePasswordChangeNotPending(BasePermission):
+    """Block a provisioned account until it replaces its temporary password.
+
+    When ``user.must_change_password`` is True (e.g. a newly admitted student
+    given a server-generated temporary password), every endpoint is denied
+    EXCEPT sign-in (handled separately, unauthenticated), reading own session
+    (``auth/me``), replacing the password (``auth/change-password``), using the
+    existing recovery flow (``auth/forgot-password`` / ``auth/reset-password``),
+    and signing out. Student authentication itself is unaffected: the account
+    can still authenticate; it just cannot use protected resources until the
+    temporary password is replaced. Unauthenticated requests pass through to
+    ``IsAuthenticated``.
+    """
+
+    message = 'Password change required: replace your temporary password before continuing.'
+    code = 'password_change_required'
+
+    #: Path suffixes reachable while a password change is pending.
+    ALLOWED_PATHS = (
+        '/api/v1/accounts/auth/change-password/',
+        '/api/v1/accounts/auth/me/',
+        '/api/v1/accounts/auth/logout/',
+        '/api/v1/accounts/auth/forgot-password/',
+        '/api/v1/accounts/auth/reset-password/',
+    )
+
+    def has_permission(self, request, view):
+        user = getattr(request, 'user', None)
+        if user is None or not getattr(user, 'is_authenticated', False):
+            return True
+        if not getattr(user, 'must_change_password', False):
+            return True
+        path = request.path or ''
+        normalized = path if path.endswith('/') else path + '/'
+        if any(normalized == allowed for allowed in self.ALLOWED_PATHS):
+            return True
+        raise PermissionDenied(self.message)

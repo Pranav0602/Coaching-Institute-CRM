@@ -38,6 +38,11 @@ argon2-cffi>=23.1.0
 # without credentials.
 boto3>=1.34.0
 
+# Transactional student-admission welcome email (optional, temporary provider).
+# Official Resend SDK; only used when EMAIL_PROVIDER=resend + WELCOME_EMAIL_ENABLED=true.
+# Reads API key only from backend RESEND_API_KEY. Console provider needs no key.
+resend>=2.0.0
+
 # Document text extraction for the RAG knowledge-base upload flow
 pypdf>=4.0.0
 python-docx>=1.1.0

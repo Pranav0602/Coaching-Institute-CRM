@@ -102,6 +102,11 @@ class User(AbstractUser):
     )
     is_deleted = models.BooleanField(default=False, db_index=True)
     version = models.PositiveIntegerField(default=1)
+    # First-login requirement: a provisioned account (e.g. a newly admitted student
+    # given a server-generated temporary password) must replace that password with a
+    # private one before it can be used. Cleared on successful password change/reset.
+    # No plaintext credential is ever stored - only this boolean flag.
+    must_change_password = models.BooleanField(default=False)
 
     class Meta:
         ordering = ['first_name', 'last_name', 'username']

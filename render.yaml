@@ -78,3 +78,23 @@ services:
       # every subdomain is HTTPS-ready and the domain owner opts in.
       - key: SECURE_HSTS_SECONDS
         value: "31536000"
+      # Transactional student-admission welcome email. Nothing sends unless
+      # WELCOME_EMAIL_ENABLED=true. Resend key is a deployment secret (never in repo).
+      - key: EMAIL_PROVIDER
+        value: console
+      - key: WELCOME_EMAIL_ENABLED
+        value: "false"
+      - key: WELCOME_EMAIL_TEST_MODE
+        value: "true"
+      - key: WELCOME_EMAIL_TEST_RECIPIENTS
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: RESEND_FROM_EMAIL
+        sync: false
+      - key: RESEND_FROM_NAME
+        sync: false
+      - key: STUDENT_PORTAL_LOGIN_URL
+        sync: false
+      - key: INSTITUTE_NAME
+        value: Infinite Graphix Technologies Private Limited

@@ -418,7 +418,9 @@ if not DEBUG and CORS_ALLOW_ALL_ORIGINS:
 # ---------------------------------------------------------------------------
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": (
-        "rest_framework_simplejwt.authentication.JWTAuthentication",
+        # JWT + first-login gate: a provisioned account with a pending temporary
+        # password change can only reach me/change-password/recovery/logout.
+        "accounts.authentication.PasswordChangeGateJWTAuthentication",
     ),
     "DEFAULT_PERMISSION_CLASSES": (
         "rest_framework.permissions.IsAuthenticated",
@@ -539,6 +541,28 @@ SECURE_HSTS_SECONDS = env_int("SECURE_HSTS_SECONDS", 31536000 if not DEBUG else 
 # explicit, informed opt-in env var.
 SECURE_HSTS_INCLUDE_SUBDOMAINS = env_bool("SECURE_HSTS_INCLUDE_SUBDOMAINS", default=False)
 SECURE_HSTS_PRELOAD = env_bool("SECURE_HSTS_PRELOAD", default=False)
+
+
+# ---------------------------------------------------------------------------
+# Transactional email - student admission welcome (see accounts.services.welcome_email)
+# ---------------------------------------------------------------------------
+# NOTHING sends by default. A welcome email goes out only when WELCOME_EMAIL_ENABLED=true
+# AND a provider is configured. EMAIL_PROVIDER=console (default) does sanitized local
+# logging with no network and no secrets; EMAIL_PROVIDER=resend uses the official Resend
+# SDK with a temporary, rotatable key.
+EMAIL_PROVIDER = env_str("EMAIL_PROVIDER", "console").strip().lower() or "console"
+WELCOME_EMAIL_ENABLED = env_bool("WELCOME_EMAIL_ENABLED", default=False)
+# Test mode (default ON) is fail closed: mail goes ONLY to explicit allowlisted test
+# recipients, never silently to a student's real address.
+WELCOME_EMAIL_TEST_MODE = env_bool("WELCOME_EMAIL_TEST_MODE", default=True)
+WELCOME_EMAIL_TEST_RECIPIENTS = env_list("WELCOME_EMAIL_TEST_RECIPIENTS", "")
+# SECRET: read ONLY here from the backend environment; never commit, log, or expose.
+RESEND_API_KEY = env_str("RESEND_API_KEY", "")
+# Sender must be on a domain verified in Resend (e.g. no-reply@your-verified-domain).
+RESEND_FROM_EMAIL = env_str("RESEND_FROM_EMAIL", "")
+RESEND_FROM_NAME = env_str("RESEND_FROM_NAME", "")
+STUDENT_PORTAL_LOGIN_URL = env_str("STUDENT_PORTAL_LOGIN_URL", "")
+INSTITUTE_NAME = env_str("INSTITUTE_NAME", "Infinite Graphix Technologies Private Limited")
 
 
 # ---------------------------------------------------------------------------

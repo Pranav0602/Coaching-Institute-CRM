@@ -365,9 +365,9 @@ class UserService:
         return user
 
     @staticmethod
-    @transaction.atomic
     def create_student(
-        *, actor: User, data: dict[str, Any], ip_address: str | None = None
+        *, actor: User, data: dict[str, Any], ip_address: str | None = None,
+        send_welcome_email: bool = True,
     ) -> dict[str, Any]:
         """Direct student onboarding from the reception desk.
 
@@ -375,6 +375,17 @@ class UserService:
         pipeline. It creates the student user, their profile (with guardian details) and,
         when a batch is supplied, a course enrolment. All branch/capacity invariants are
         delegated to :class:`EnrolmentService`.
+
+        Admission itself is atomic: any validation/transaction failure rolls back the
+        user, profile, enrolment, fee plan and audit rows. A strong server-generated
+        temporary password is used (a caller may still pass an explicit ``password``);
+        it is flagged ``must_change_password``, kept in memory only long enough to
+        deliver, and NEVER returned, persisted in plaintext, or logged.
+
+        Exactly one welcome email is sent AFTER the admission transaction commits,
+        outside the DB transaction (``transaction.on_commit``); email failures are
+        caught and reported via a truthful ``welcome_email`` status and never roll
+        back the committed admission. Returns no plaintext credential.
         """
         from academics.services import EnrolmentService
         from users_profiles.models import StudentProfile
@@ -398,159 +409,166 @@ class UserService:
                 "An email address is required.",
                 field_errors={"email": ["This field is required."]},
             )
-        if User.objects.filter(email__iexact=email, is_deleted=False).exists():
-            raise ConflictError(
-                "A user with this email already exists.",
-                code="email_taken",
-                field_errors={"email": ["A user with this email already exists."]},
-            )
 
-        student_role = Role.objects.filter(code=Role.STUDENT).first()
-        if student_role is None:
-            raise ValidationFailed(
-                "The Student role is not configured.", code="student_role_missing"
-            )
+        # A strong, server-generated temporary password by default. An explicit
+        # caller-provided password is still honoured (validated for strength in
+        # create_user); the preset UI value is removed. Held in memory only.
+        supplied_password = payload.get("password") or None
+        password = supplied_password or _generate_temporary_password()
 
-        branch = payload.get("branch")
-        if actor.role_code in (Role.RECEPTIONIST, Role.ADMISSION_COUNSELOR):
-            if not actor.branch_id:
-                raise ValidationFailed(
-                    "Your account is not assigned to a branch, so it cannot add students.",
-                    code="actor_without_branch",
+        email_holder: dict[str, Any] = {}
+
+        with transaction.atomic():
+            if User.objects.filter(email__iexact=email, is_deleted=False).exists():
+                raise ConflictError(
+                    "A user with this email already exists.",
+                    code="email_taken",
+                    field_errors={"email": ["A user with this email already exists."]},
                 )
-            branch = actor.branch
-        if branch is None:
-            raise ValidationFailed(
-                "A branch is required.",
-                field_errors={"branch": ["This field is required."]},
-            )
 
-        course = payload.get("course")
-        batch = payload.get("batch")
-        if batch is not None:
-            if course is not None and getattr(batch, "course_id", None) != getattr(course, "pk", None):
+            student_role = Role.objects.filter(code=Role.STUDENT).first()
+            if student_role is None:
                 raise ValidationFailed(
-                    "The selected batch does not run the selected course.",
-                    field_errors={"batch": ["Choose a batch that belongs to this course."]},
+                    "The Student role is not configured.", code="student_role_missing"
                 )
-            if getattr(batch, "branch_id", None) != getattr(branch, "pk", None):
+
+            branch = payload.get("branch")
+            if actor.role_code in (Role.RECEPTIONIST, Role.ADMISSION_COUNSELOR):
+                if not actor.branch_id:
+                    raise ValidationFailed(
+                        "Your account is not assigned to a branch, so it cannot add students.",
+                        code="actor_without_branch",
+                    )
+                branch = actor.branch
+            if branch is None:
                 raise ValidationFailed(
-                    "The selected batch belongs to another branch.",
-                    field_errors={"batch": ["Choose a batch in the selected branch."]},
+                    "A branch is required.",
+                    field_errors={"branch": ["This field is required."]},
                 )
-            course = course or batch.course
 
-        password = payload.get("password") or None
-        generated_password = None
-        if not password:
-            import uuid as _uuid
+            course = payload.get("course")
+            batch = payload.get("batch")
+            if batch is not None:
+                if course is not None and getattr(batch, "course_id", None) != getattr(course, "pk", None):
+                    raise ValidationFailed(
+                        "The selected batch does not run the selected course.",
+                        field_errors={"batch": ["Choose a batch that belongs to this course."]},
+                    )
+                if getattr(batch, "branch_id", None) != getattr(branch, "pk", None):
+                    raise ValidationFailed(
+                        "The selected batch belongs to another branch.",
+                        field_errors={"batch": ["Choose a batch in the selected branch."]},
+                    )
+                course = course or batch.course
 
-            generated_password = f"Pass@{_uuid.uuid4().hex[:8]}"
-            password = generated_password
-
-        user = UserService.create_user(
-            actor=actor,
-            data={
-                "username": payload.get("username"),
-                "email": email,
-                "first_name": first_name,
-                "last_name": last_name,
-                "phone": phone,
-                "role": student_role,
-                "branch": branch,
-                "password": password,
-            },
-            ip_address=ip_address,
-        )
-
-        reg_no = (payload.get("reg_no") or "").strip()
-        if not reg_no:
-            import uuid as _uuid
-
-            reg_no = (
-                f"ENR/{getattr(branch, 'code', 'BR')}/{timezone.now().year}/"
-                f"{_uuid.uuid4().hex[:5].upper()}"
-            )
-        if StudentProfile.objects.filter(reg_no__iexact=reg_no, is_deleted=False).exists():
-            raise ConflictError(
-                "That registration number is already in use.",
-                code="reg_no_taken",
-                field_errors={"reg_no": ["This registration number is already in use."]},
-            )
-
-        profile = StudentProfile.objects.create(
-            user=user,
-            reg_no=reg_no,
-            dob=payload.get("dob") or None,
-            gender=payload.get("gender") or "MALE",
-            blood_group=payload.get("blood_group") or None,
-            address=payload.get("address") or None,
-            emergency_contact=payload.get("guardian_phone") or payload.get("emergency_contact") or None,
-            secondary_phone=payload.get("secondary_phone") or None,
-            guardian_name=payload.get("guardian_name") or None,
-            guardian_phone=payload.get("guardian_phone") or None,
-            guardian_relationship=payload.get("guardian_relationship") or None,
-            course=course,
-            batch=batch,
-            college_name=(payload.get("college_name") or "").strip()[:200],
-            agreed_fee=payload.get("agreed_fee") or 0,
-            fee_notes=payload.get("fee_notes") or None,
-        )
-
-        # Installment plan at admission, atomic with admission. If schedule
-        # validation fails, the whole transaction rolls back - no partially
-        # admitted student. Supports duration-driven scheduling + down payment;
-        # explicit `installments` rows remain supported for backwards compatibility.
-        installment_plan = None
-        raw_installments = payload.get("installments")
-        num_installments = payload.get("num_installments")
-        installment_duration = payload.get("installment_duration")
-        try:
-            down_payment_amount = Decimal(str(payload.get("down_payment") or 0))
-        except (InvalidOperation, ValueError, TypeError):
-            raise ValidationFailed(
-                "down_payment must be a number.", field_errors={"down_payment": ["Enter a valid amount."]},
-            )
-        first_payment_date = payload.get("first_payment_date")
-        create_plan = (
-            raw_installments is not None
-            or num_installments
-            or installment_duration
-            or down_payment_amount > 0
-        )
-        if create_plan:
-            from finance.models import StudentFeePlan
-            from finance.services.finance_service import FinanceService
-
-            agreed_fee = payload.get("agreed_fee") or 0
-            # normalise simple {"due_date","amount"} rows when explicit rows given
-            cleaned = None
-            if raw_installments is not None:
-                cleaned = [
-                    {"due_date": row.get("due_date"), "amount": row.get("amount")}
-                    for row in raw_installments
-                ]
-            # course tenure for automatic installment count when not specified
-            duration_months = None
-            if course is not None:
-                duration_months = getattr(course, "duration_months", None)
-            installment_plan = FinanceService.create_fee_plan(
+            user = UserService.create_user(
                 actor=actor,
-                student_user=user,
-                agreed_fee=agreed_fee,
-                installments=cleaned,
-                num_installments=num_installments,
-                source=StudentFeePlan.SOURCE_ADMISSION,
-                installment_duration=installment_duration,
-                down_payment=down_payment_amount,
-                down_payment_mode=payload.get("down_payment_mode") or "CASH",
-                down_payment_reference=payload.get("down_payment_reference"),
-                first_payment_date=first_payment_date,
-                duration_months=duration_months,
+                data={
+                    "username": payload.get("username"),
+                    "email": email,
+                    "first_name": first_name,
+                    "last_name": last_name,
+                    "phone": phone,
+                    "role": student_role,
+                    "branch": branch,
+                    "password": password,
+                },
+                ip_address=ip_address,
             )
 
-        enrolment = None
-        if batch is not None:
+            # Require first-login password replacement. No plaintext is stored;
+            # only this boolean flag is persisted.
+            user.must_change_password = True
+            user.save(update_fields=["must_change_password"])
+
+            reg_no = (payload.get("reg_no") or "").strip()
+            if not reg_no:
+                import uuid as _uuid
+
+                reg_no = (
+                    f"ENR/{getattr(branch, 'code', 'BR')}/{timezone.now().year}/"
+                    f"{_uuid.uuid4().hex[:5].upper()}"
+                )
+            if StudentProfile.objects.filter(reg_no__iexact=reg_no, is_deleted=False).exists():
+                raise ConflictError(
+                    "That registration number is already in use.",
+                    code="reg_no_taken",
+                    field_errors={"reg_no": ["This registration number is already in use."]},
+                )
+
+            profile = StudentProfile.objects.create(
+                user=user,
+                reg_no=reg_no,
+                dob=payload.get("dob") or None,
+                gender=payload.get("gender") or "MALE",
+                blood_group=payload.get("blood_group") or None,
+                address=payload.get("address") or None,
+                emergency_contact=payload.get("guardian_phone") or payload.get("emergency_contact") or None,
+                secondary_phone=payload.get("secondary_phone") or None,
+                guardian_name=payload.get("guardian_name") or None,
+                guardian_phone=payload.get("guardian_phone") or None,
+                guardian_relationship=payload.get("guardian_relationship") or None,
+                course=course,
+                batch=batch,
+                college_name=(payload.get("college_name") or "").strip()[:200],
+                agreed_fee=payload.get("agreed_fee") or 0,
+                fee_notes=payload.get("fee_notes") or None,
+            )
+
+            # Installment plan at admission, atomic with admission. If schedule
+            # validation fails, the whole transaction rolls back - no partially
+            # admitted student. Supports duration-driven scheduling + down payment;
+            # explicit `installments` rows remain supported for backwards compatibility.
+            installment_plan = None
+            raw_installments = payload.get("installments")
+            num_installments = payload.get("num_installments")
+            installment_duration = payload.get("installment_duration")
+            try:
+                down_payment_amount = Decimal(str(payload.get("down_payment") or 0))
+            except (InvalidOperation, ValueError, TypeError):
+                raise ValidationFailed(
+                    "down_payment must be a number.", field_errors={"down_payment": ["Enter a valid amount."]},
+                )
+            first_payment_date = payload.get("first_payment_date")
+            create_plan = (
+                raw_installments is not None
+                or num_installments
+                or installment_duration
+                or down_payment_amount > 0
+            )
+            if create_plan:
+                from finance.models import StudentFeePlan
+                from finance.services.finance_service import FinanceService
+
+                agreed_fee = payload.get("agreed_fee") or 0
+                # normalise simple {"due_date","amount"} rows when explicit rows given
+                cleaned = None
+                if raw_installments is not None:
+                    cleaned = [
+                        {"due_date": row.get("due_date"), "amount": row.get("amount")}
+                        for row in raw_installments
+                    ]
+                # course tenure for automatic installment count when not specified
+                duration_months = None
+                if course is not None:
+                    duration_months = getattr(course, "duration_months", None)
+                installment_plan = FinanceService.create_fee_plan(
+                    actor=actor,
+                    student_user=user,
+                    agreed_fee=agreed_fee,
+                    installments=cleaned,
+                    num_installments=num_installments,
+                    source=StudentFeePlan.SOURCE_ADMISSION,
+                    installment_duration=installment_duration,
+                    down_payment=down_payment_amount,
+                    down_payment_mode=payload.get("down_payment_mode") or "CASH",
+                    down_payment_reference=payload.get("down_payment_reference"),
+                    first_payment_date=first_payment_date,
+                    duration_months=duration_months,
+                )
+
+            enrolment = None
+            if batch is not None:
                 enrolment = EnrolmentService.enrol_student(
                     actor=actor,
                     data={
@@ -563,28 +581,83 @@ class UserService:
                     ip_address=ip_address,
                 )
 
-        audit.record_audit(
-            actor=actor,
-            action=audit.CREATE,
-            instance=profile,
-            model_name="StudentProfile",
-            changes={
-                "student": str(user.pk),
-                "reg_no": reg_no,
-                "branch": str(branch.pk),
-                "course": str(course.pk) if course else None,
-                "batch": str(batch.pk) if batch else None,
-            },
-            ip_address=ip_address,
-        )
+            audit.record_audit(
+                actor=actor,
+                action=audit.CREATE,
+                instance=profile,
+                model_name="StudentProfile",
+                changes={
+                    "student": str(user.pk),
+                    "reg_no": reg_no,
+                    "branch": str(branch.pk),
+                    "course": str(course.pk) if course else None,
+                    "batch": str(batch.pk) if batch else None,
+                },
+                ip_address=ip_address,
+            )
 
-        return {
+            email_holder.update(
+                reg_no=reg_no,
+                username=user.username,
+                student_name=(user.get_full_name() or user.username),
+                student_email=email,
+            )
+
+        result = {
             "user": user,
             "profile": profile,
             "enrolment": enrolment,
             "installment_plan": installment_plan,
-            "temporary_password": generated_password,
         }
+
+        # --- welcome email AFTER commit, OUTSIDE the DB transaction ----------
+        if send_welcome_email:
+            from accounts.services.welcome_email import (
+                WelcomeEmailStatus, STATUS_SCHEDULED, STATUS_FAILED, WelcomeEmailService,
+                ACCOUNT_RECOVERY_HINT,
+            )
+
+            def _deliver_welcome() -> None:
+                # Network call happens on_commit, after the admission is durable;
+                # never inside the transaction. `send_admission_welcome` never
+                # raises; this extra guard guarantees email can never undo or
+                # 500 an already-committed admission, and leaks no secrets.
+                try:
+                    email_holder["welcome_email"] = WelcomeEmailService.send_admission_welcome(
+                        student_name=email_holder["student_name"],
+                        reg_no=email_holder["reg_no"],
+                        username=email_holder["username"],
+                        temporary_password=password,
+                        student_email=email_holder["student_email"],
+                    )
+                except Exception:  # noqa: BLE001 - delivery boundary
+                    logger.warning("welcome_email delivery failed (sanitized)", exc_info=False)
+                    email_holder["welcome_email"] = WelcomeEmailStatus(
+                        status=STATUS_FAILED,
+                        reason="Welcome email could not be sent.",
+                        follow_up=ACCOUNT_RECOVERY_HINT,
+                    )
+
+            if transaction.get_connection().in_atomic_block:
+                # An outer (caller/request-wide) transaction is still open: defer
+                # until it commits; cannot report a synchronous final result.
+                transaction.on_commit(_deliver_welcome)
+                result["welcome_email"] = WelcomeEmailStatus(
+                    status=STATUS_SCHEDULED,
+                    reason="Welcome email will be sent once the admission commits.",
+                ).as_dict()
+            else:
+                # Our inner atomic block already committed; deliver now, outside
+                # any transaction. Failures are swallowed inside.
+                # `transaction.on_commit` with no active atomic runs immediately.
+                transaction.on_commit(_deliver_welcome)
+                welcome = email_holder.get("welcome_email")
+                result["welcome_email"] = (
+                    welcome.as_dict() if isinstance(welcome, WelcomeEmailStatus)
+                    else WelcomeEmailStatus(status=STATUS_SCHEDULED).as_dict()
+                )
+
+        return result
 
     @staticmethod
     @transaction.atomic
@@ -915,3 +988,15 @@ def resolve_branch(branch_id: Any) -> Branch:
     if branch is None:
         raise NotFoundError("Branch not found.", code="branch_not_found")
     return branch
+
+
+def _generate_temporary_password() -> str:
+    """Cryptographically strong, single-use temporary password (>=16 chars).
+
+    Delegates to ``AuthService.generate_temporary_password`` so policy lives in
+    one place; imported lazily to avoid a circular import at module load.
+    """
+    from accounts.services.auth_service import AuthService
+
+    return AuthService.generate_temporary_password(16)
+

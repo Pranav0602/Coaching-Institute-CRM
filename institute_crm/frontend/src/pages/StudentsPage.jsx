@@ -67,6 +67,10 @@ export const StudentsPage = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const isReceptionDesk = [ROLES.RECEPTIONIST, ROLES.ADMISSION_COUNSELOR].includes(user?.role_code);
   const canManageAdmissions = [ROLES.RECEPTIONIST, ROLES.BRANCH_ADMIN, ROLES.SUPER_ADMIN].includes(user?.role_code);
+  // Receptionist (receptionist student directory) may cancel admissions only.
+  const canCancelAdmissions = user?.role_code === ROLES.RECEPTIONIST;
+  // Super admin + branch admin may delete ANY student from the directory.
+  const canDeleteStudents = user?.is_superuser || [ROLES.SUPER_ADMIN, ROLES.BRANCH_ADMIN].includes(user?.role_code);
 
   // Branch scope: Super Admin uses the single top-nav selection; role detection
   // uses useBranch().isSuperAdmin (matching activeRole).
@@ -261,8 +265,20 @@ export const StudentsPage = () => {
   );
 
   const handleCreated = (data) => {
-    const temp = data?.temporary_password;
-    setToast({ open: true, message: temp ? `Student created. Temporary password: ${temp}` : 'Student created successfully.', severity: 'success' });
+    // No password is ever returned. `welcome_email` is a truthful delivery status.
+    const email = data?.welcome_email;
+    let message = 'Student created successfully.';
+    let severity = 'success';
+    if (email) {
+      if (email.sent) {
+        message = 'Student created. Welcome email sent with sign-in details.';
+        severity = 'success';
+      } else {
+        message = `Student created. Welcome email was not sent${email.reason ? `: ${email.reason}` : ''}. ${email.follow_up || 'Use the existing account recovery process to help the student sign in.'}`;
+        severity = 'warning';
+      }
+    }
+    setToast({ open: true, message, severity });
     fetchData();
   };
 
@@ -273,8 +289,10 @@ export const StudentsPage = () => {
 
   const showToast = (message, severity = 'success') => setToast({ open: true, message, severity });
 
-  const canCancelAdmission = (row) => canManageAdmissions && row.profile_id && !row.is_enrolled && row.admission_status !== 'CANCELLED';
-  const canDeleteStudent = (row) => canManageAdmissions && row.profile_id && row.deletion_eligible && row.admission_status === 'CANCELLED';
+  // Cancel admission: receptionist directory only; still requires no live enrolment.
+  const canCancelAdmission = (row) => canCancelAdmissions && row.profile_id && !row.is_enrolled && row.admission_status !== 'CANCELLED';
+  // Delete student: super admin + branch admin, for EVERY student (not only cancelled).
+  const canDeleteStudent = (row) => canDeleteStudents && row.profile_id;
 
   const handleCancelAdmission = async () => {
     if (!cancelTarget) return;
@@ -292,7 +310,7 @@ export const StudentsPage = () => {
     setActionBusy(true);
     try {
       await api.delete(`/profiles/students/${encodeURIComponent(deleteTarget.profile_id)}/`, { data: { confirm: true, reason: deleteReason.trim() || undefined } });
-      showToast(`${deleteTarget.full_name} removed from the directory. History is retained for audit.`, 'success');
+      showToast(`${deleteTarget.full_name} deleted from the directory. History is retained for audit.`, 'success');
       setDeleteTarget(null); setDeleteReason(''); fetchData();
     } catch (err) { showToast(extractError(err, 'Could not remove student.'), 'error'); }
     finally { setActionBusy(false); }
@@ -411,8 +429,8 @@ export const StudentsPage = () => {
                     <TableCell align="right">
                       <Stack direction="row" spacing={0.5} justifyContent="flex-end">
                         <Tooltip title="View profile"><IconButton size="small" onClick={(e) => { e.stopPropagation(); setSelectedRow(row); }}><Visibility fontSize="small" /></IconButton></Tooltip>
-                        {canManageAdmissions && canCancelAdmission(row) && (<Tooltip title="Cancel admission"><IconButton size="small" color="warning" onClick={(e) => { e.stopPropagation(); setCancelTarget(row); setCancelReason(''); }}><Block fontSize="small" /></IconButton></Tooltip>)}
-                        {canManageAdmissions && canDeleteStudent(row) && (<Tooltip title="Remove cancelled-admission student"><IconButton size="small" color="error" onClick={(e) => { e.stopPropagation(); setDeleteTarget(row); setDeleteReason(''); }}><DeleteOutline fontSize="small" /></IconButton></Tooltip>)}
+                        {canCancelAdmission(row) && (<Tooltip title="Cancel admission"><IconButton size="small" color="warning" aria-label="Cancel admission" onClick={(e) => { e.stopPropagation(); setCancelTarget(row); setCancelReason(''); }}><Block fontSize="small" /></IconButton></Tooltip>)}
+                        {canDeleteStudent(row) && (<Tooltip title="Delete student"><IconButton size="small" color="error" aria-label="Delete student" onClick={(e) => { e.stopPropagation(); setDeleteTarget(row); setDeleteReason(''); }}><DeleteOutline fontSize="small" /></IconButton></Tooltip>)}
                       </Stack>
                     </TableCell>
                   </TableRow>
@@ -455,17 +473,17 @@ export const StudentsPage = () => {
         </DialogActions>
       </Dialog>
 
-      {/* Delete cancelled-admission student confirmation */}
+      {/* Delete student confirmation */}
       <Dialog open={Boolean(deleteTarget)} onClose={() => !actionBusy && setDeleteTarget(null)} maxWidth="xs" fullWidth>
-        <DialogTitle sx={{ fontWeight: 800 }}>Remove student?</DialogTitle>
+        <DialogTitle sx={{ fontWeight: 800 }}>Delete student?</DialogTitle>
         <DialogContent>
-          <Typography variant="body2" sx={{ mb: 1 }}>Remove <strong>{deleteTarget?.full_name}</strong> from active views? Only eligible cancelled-admission records can be removed. The student is not permanently erased - history, related records and the audit trail are retained.</Typography>
+          <Typography variant="body2" sx={{ mb: 1 }}>Delete <strong>{deleteTarget?.full_name}</strong> from the student directory? The student is not permanently erased - history, related records (enrolment, fee plan, audit trail) are retained; the student is removed from active views and cannot sign in.</Typography>
           {deleteTarget?.cancellation_reason && <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}>Cancellation reason: {deleteTarget.cancellation_reason}</Typography>}
           <TextField fullWidth multiline minRows={2} label="Deletion reason (optional)" value={deleteReason} onChange={(e) => setDeleteReason(e.target.value)} />
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setDeleteTarget(null)} disabled={actionBusy}>Keep student</Button>
-          <Button variant="contained" color="error" onClick={handleDeleteStudent} disabled={actionBusy}>{actionBusy ? 'Removing…' : 'Remove student'}</Button>
+          <Button variant="contained" color="error" onClick={handleDeleteStudent} disabled={actionBusy}>{actionBusy ? 'Deleting…' : 'Delete student'}</Button>
         </DialogActions>
       </Dialog>
 

@@ -466,13 +466,16 @@ class UserViewSet(viewsets.ModelViewSet):
             data=payload,
             ip_address=client_ip(request),
         )
+        # Contract note: no plaintext credential is returned. `welcome_email` is a
+        # truthful, secret-free delivery status for the admission user; staff who
+        # need follow-up use the existing account-recovery process.
         return Response(
             {
                 "user": UserSerializer(result["user"], context={"request": request}).data,
                 "student_profile": StudentProfileSerializer(
                     result["profile"], context={"request": request}
                 ).data,
-                "temporary_password": result.get("temporary_password"),
+                "welcome_email": result.get("welcome_email"),
             },
             status=status.HTTP_201_CREATED,
         )

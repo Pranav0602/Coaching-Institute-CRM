@@ -24,23 +24,29 @@ refreshes safe-to-update course catalog rows, and creates one batch per course. 
 if a course is already used by another branch, an enrolment, or a directly linked student
 and its fee-sheet values differ.
 
-## Student cancellations & removal (Reception)
+## Student cancellations & removal
 
 `StudentProfile.admission_status` tracks the admission lifecycle: `PENDING`, `ACTIVE`,
-`ENROLLED`, `CANCELLED`. The reception desk (`RECEPTIONIST`, plus admins) can:
+`ENROLLED`, `CANCELLED`.
 
-* `POST /api/v1/profiles/students/{reg_no}/cancel-admission/` `{reason}` — mark a
-  non-enrolled admission cancelled (records `cancellation_reason`, `cancelled_at`;
-  audited). A cancelled student cannot then be enrolled until reinstated.
-* `DELETE /api/v1/profiles/students/{reg_no}/` `{confirm: true, reason}` — remove an
-  **eligible cancelled-admission** record from active views. Requires explicit
-  confirmation; only cancelled-admission records with no live enrolment/batch are
-  eligible; active or enrolled students are rejected (`409`); non-reception/unauthorized
-  callers are rejected (`403`); cross-branch records are hidden (`404`).
+* **Cancel admission** - `POST /api/v1/profiles/students/{reg_no}/cancel-admission/`
+  `{reason}`. **Receptionist (`RECEPTIONIST`) only.** Marks a non-enrolled admission
+  cancelled (records `cancellation_reason`, `cancelled_at`; audited); a cancelled
+  student cannot be enrolled until reinstated. Shown only in the receptionist
+  student directory.
+* **Delete student** - `DELETE /api/v1/profiles/students/{reg_no}/`
+  `{confirm: true, reason}`. **Super Admin (`SUPER_ADMIN`) + Branch Admin
+  (`BRANCH_ADMIN`) only.** Deletes **any** student (not just cancelled admissions)
+  from active views, shown for every student in the superadmin + branch-admin student
+  directory. Requires explicit confirmation; unauthorized callers rejected (`403`);
+  cross-branch records hidden (`404`). Branch isolation preserved. (Legacy:
+  receptionist may still remove an eligible cancelled-admission record at the API
+  level; the receptionist UI uses cancel admission.)
+* `GET .../deletion-eligibility/` reports cancelled-admission removal eligibility.
 
 Removal is a **soft delete** (`is_deleted`, `deleted_at`, `deletion_reason`,
-`deleted_by`) — history, related records and the `AuditLog` trail are retained; nothing
-is hard-erased. `GET .../deletion-eligibility/` reports current eligibility.
+`deleted_by`) - history, related records (enrolment, fee plan, audit) are retained;
+nothing is hard-erased; the student + account are hidden and cannot sign in.
 
 ## Branch filters
 
@@ -204,3 +210,79 @@ courses + branch, batches, **students enrolled per assigned course**, weekly/tod
 **schedule**, **attendance/progress**, **notices** (announcements), notifications,
 **upcoming activities**, and **tasks** (submissions to grade) — all restricted to the
 teacher's own assignments and branch.
+
+
+## Student admission welcome email (Resend, temporary provider)
+
+When a new student is admitted via `POST /api/v1/accounts/users/create-student/`,
+exactly one **welcome email** is sent **after** the admission transaction commits,
+outside the DB transaction. A **strong, server-generated temporary password** is
+used; it is held in process memory only long enough to render + deliver, is never
+persisted in plaintext, logged, returned in the API response, or placed in
+browser state, and cannot be retried. The create-student response drops
+`temporary_password` and adds a truthful, secret-free `welcome_email` status
+(`sent`, `failed`, `disabled`, `not_configured`, `test_mode_blocked`, `scheduled`,
+`needs_follow_up`). **Email errors never roll back a committed admission** and
+never imply failure; staff follow up via the existing account-recovery process
+(Forgot password), no raw password is kept to enable retries. The admission UI
+shows whether the email was sent or needs follow-up; it never shows a password.
+
+**First login.** Newly admitted students get `must_change_password=true`. They
+can still authenticate, but are required to replace the temporary password via
+the existing `POST /api/v1/accounts/auth/change-password/` flow before using any
+other endpoint (`403 password_change_required` otherwise); only `auth/me`,
+`auth/change-password`, `auth/forgot-password`, `auth/reset-password`, and
+`auth/logout` remain reachable. The web app forces this step on first sign-in.
+Recovery (`auth/reset-password`) also clears the flag. No plaintext is stored.
+
+### Email content & provider
+One responsive, accessible HTML email + plain-text alternative, exact Graphix
+copy, escaped values, no fee balances/documents/attachments/tracking pixels.
+Subject: `Welcome to the Graphix Family! | Student Portal Login Details`.
+Placeholders `[Student Name]`, `[Registration ID]`, `[Username]`, `[Password]`,
+`[Student Portal Link]` map to name, `StudentProfile.reg_no`, `User.username`,
+the temporary password, and `STUDENT_PORTAL_LOGIN_URL`. Sending happens only
+backend-side; the browser never receives a Resend key or calls Resend. Provider
+is a small adapter (`accounts/services/email_provider.py`); `console` (sanitized
+local log, no network) for dev/tests, `resend` uses the official Resend SDK.
+Nothing sends by default.
+
+### Environment (backend only; `.env` is git-ignored; never commit secrets)
+Set in `institute_crm/.env` or deployment secrets. Full list in
+`institute_crm/.env.example`.
+
+```
+EMAIL_PROVIDER=console                 # console (default) | resend
+WELCOME_EMAIL_ENABLED=false            # MUST be true to send
+WELCOME_EMAIL_TEST_MODE=true           # test mode (default) is FAIL CLOSED
+WELCOME_EMAIL_TEST_RECIPIENTS=         # comma-separated allowlist; empty => refuse
+RESEND_API_KEY=                        # backend-only; never commit/log/echo
+RESEND_FROM_EMAIL=                     # sender on a domain VERIFIED in Resend
+RESEND_FROM_NAME=
+STUDENT_PORTAL_LOGIN_URL=              # e.g. http://localhost:5173
+INSTITUTE_NAME=Infinite Graphix Technologies Private Limited
+```
+
+### Enable temporary Resend testing
+1. **Revoke + rotate any key that was pasted into chat/logs.** Create a FRESH
+   key at `https://resend.com/api-keys`; put it ONLY in ignored
+   `institute_crm/.env` (`RESEND_API_KEY=...`) or a deployment secret. Never
+   commit it, paste it into examples/tests/frontend, or log it.
+2. **Verify a sender domain in Resend** (or use Resend's test sender where
+   allowed). `RESEND_FROM_EMAIL` must be an address on a domain verified in
+   Resend; a verified sender is required before sending.
+3. Set `STUDENT_PORTAL_LOGIN_URL` to your frontend sign-in URL.
+4. **Test mode (recommended):** `EMAIL_PROVIDER=resend`,
+   `WELCOME_EMAIL_ENABLED=true`, `WELCOME_EMAIL_TEST_MODE=true`,
+   `WELCOME_EMAIL_TEST_RECIPIENTS=your-test-inbox@example.com`. Mail goes ONLY
+   to the allowlist, never the student's real address; one student's credentials
+   per message; never a shared-inbox digest. Fails closed if the list is empty.
+   Do NOT use a shared inbox for real student credentials.
+5. **Disable:** `WELCOME_EMAIL_ENABLED=false` (nothing sends) or
+   `EMAIL_PROVIDER=console`. Admission always succeeds regardless of email.
+
+**Security:** API key read only from backend env/secrets; sanitized diagnostics
+(no request bodies, keys, passwords, or credential-bearing content in logs);
+network delivery outside the DB transaction and cannot roll back admission;
+authorization, branch isolation, enrolment, fee-plan, sign-in, and recovery are
+unchanged. No DB model or queue added.
