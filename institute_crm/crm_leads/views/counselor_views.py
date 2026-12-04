@@ -11,7 +11,7 @@ from crm_leads.serializers import (
 )
 from crm_leads.services.lead_service import LeadService
 from accounts.models import Role
-from institute_crm.exceptions import ValidationFailed
+from institute_crm.exceptions import DomainError
 
 class LeadViewSet(viewsets.ModelViewSet):
     queryset = Lead.objects.filter(is_deleted=False).select_related('branch', 'lead_owner')
@@ -69,9 +69,13 @@ class LeadViewSet(viewsets.ModelViewSet):
                 installments=serializer.validated_data.get('installments'),
                 softwares=serializer.validated_data.get('softwares'),
                 domains=serializer.validated_data.get('domains'),
+                username=serializer.validated_data.get('username'),
+                password=serializer.validated_data.get('password'),
             )
             return Response(res, status=status.HTTP_201_CREATED)
-        except ValidationFailed:
+        except DomainError:
+            # ValidationFailed / ConflictError / PermissionDeniedError -> handled
+            # by institute_crm.renderers.custom_exception_handler with proper codes.
             raise
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)

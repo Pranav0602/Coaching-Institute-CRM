@@ -88,6 +88,17 @@ class LeadConvertSerializer(serializers.Serializer):
     # Optional explicit domain selections (Mechanical PGD); validated independently
     # and persisted combined into ``CourseEnrolment.softwares``.
     domains = serializers.ListField(child=serializers.CharField(allow_blank=False), required=False)
+    # Initial student login credentials. Both optional:
+    #   username - staff-supplied; stripped + validated + uniqueness-checked in
+    #              LeadService; a unique `std_<name>_<rand>` is generated if omitted/blank.
+    #   password - staff-supplied initial password; must satisfy AUTH_PASSWORD_VALIDATORS
+    #              in LeadService; a strong random temporary password is generated if
+    #              omitted/blank. Write-only; never echoed by responses; stored hashed.
+    username = serializers.CharField(required=False, allow_blank=True, max_length=150)
+    password = serializers.CharField(
+        required=False, allow_blank=True, min_length=8, write_only=True,
+        style={'input_type': 'password'},
+    )
 
 
 class PublicLeadEnquirySerializer(serializers.Serializer):

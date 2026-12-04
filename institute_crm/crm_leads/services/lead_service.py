@@ -4,6 +4,9 @@ Encapsulates business logic for Lead workflows, follow-ups, auto-conversion to S
 """
 import uuid
 import logging
+from django.contrib.auth.validators import UnicodeUsernameValidator
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.core.validators import validate_email
 from django.db import transaction
 from django.utils import timezone
 from decimal import Decimal
@@ -16,197 +19,283 @@ from academics.services.software_selection import normalize_and_validate_softwar
 from finance.models import FeeStructure, Installment, StudentFeePlan
 from aws_services.cognito_service import cognito_service, is_cognito_enabled
 from institute_crm import audit
-from aws_services.ses_sns_service import notification_service
+from institute_crm.exceptions import ConflictError, PermissionDeniedError, ValidationFailed
 
 logger = logging.getLogger('institute_crm.leads')
 
+#: Roles allowed to convert a lead into an admitted student (mirrors UserService.create_student).
+ADMISSION_ROLES = (Role.RECEPTIONIST, Role.ADMISSION_COUNSELOR)
+
+#: Django's username rules for ``AbstractUser.username``.
+USERNAME_MAX_LENGTH = 150
+_username_validator = UnicodeUsernameValidator()
+
 class LeadService:
     @staticmethod
-    @transaction.atomic
     def convert_lead_to_student(
         lead_id, course_id, batch_id, agreed_fee, created_by_user,
         installment_duration=None, down_payment=0, down_payment_mode='CASH',
         down_payment_reference=None, first_payment_date=None, num_installments=None,
         installments=None, softwares=None, domains=None,
+        username=None, password=None,
     ):
         """
         Automated Lead Conversion Workflow:
-        1. Validates Lead existence and stage.
-        2. Creates Student User account.
+        1. Validates Lead existence, stage and student email.
+        2. Creates Student User account with initial login credentials.
         3. Provisions AWS Cognito User.
         4. Creates StudentProfile & CourseEnrolment.
         5. Generates Fee Installments.
-        6. Sends Welcome Email via AWS SES.
+        6. Sends welcome email (initial credentials) via the Resend integration.
         7. Updates Lead stage to 'Admitted'.
+
+        Credentials
+        -----------
+        ``username``: optional. Staff may supply the student's initial username;
+        it is stripped, validated against Django's username rules, and must be
+        unique (case-insensitive). When omitted/blank a unique
+        ``std_<name>_<rand>`` username is generated.
+
+        ``password``: optional. Staff may supply the student's initial password;
+        it must satisfy the project's ``AUTH_PASSWORD_VALIDATORS``. When
+        omitted/blank a strong random temporary password is generated
+        (``AuthService.generate_temporary_password``). The password is stored
+        **hashed** only (``set_password``); no plaintext is persisted, logged,
+        or audited. The account is flagged ``must_change_password`` so the
+        student must replace it on first login. The plaintext is returned once
+        in this admission flow's result (``temporary_password``) and delivered
+        to the student's email; nothing else exposes it.
+
+        Atomicity & email
+        -----------------
+        Account setup + admission run in one transaction: any validation or
+        provisioning failure rolls back the user, profile, enrolment, fee plan
+        and lead-stage change - no partially admitted student. Welcome-email
+        delivery happens AFTER commit on ``transaction.on_commit`` and never
+        raises; failures surface only as a truthful ``welcome_email`` status
+        (see ``accounts.services.welcome_email``) and never roll back or block
+        an already-committed admission.
         """
-        lead = Lead.objects.select_for_update().get(id=lead_id)
-        if lead.stage == Lead.STAGE_ADMITTED:
-            raise ValueError(f"Lead '{lead.name}' is already admitted.")
+        from accounts.services.auth_service import AuthService
 
-        course = Course.objects.get(id=course_id)
-        batch = Batch.objects.get(id=batch_id)
-        student_role = Role.objects.get(code=Role.STUDENT)
+        # --- authorization: admissions/admin staff only ----------------------
+        _assert_can_admit(created_by_user)
 
-        # 1. Username and Temporary Password generation
-        clean_name = "".join(e for e in lead.name.lower() if e.isalnum())
-        username = f"std_{clean_name[:8]}_{uuid.uuid4().hex[:4]}"
-        temp_password = f"Pass@{uuid.uuid4().hex[:6]}"
+        email_holder: dict = {}
 
-        # 2. Create Django User
-        student_user = User.objects.create_user(
-            username=username,
-            email=lead.email,
-            password=temp_password,
-            first_name=lead.name.split()[0],
-            last_name=" ".join(lead.name.split()[1:]) if len(lead.name.split()) > 1 else "",
-            role=student_role,
-            branch=lead.branch,
-            phone=lead.phone
-        )
-
-        # 3. Provision AWS Cognito User (skipped unless COGNITO_ENABLED=true)
-        cognito_sub = f"sub-{uuid.uuid4()}"
-        if is_cognito_enabled():
-            try:
-                cognito_res = cognito_service.create_user(
-                    email=lead.email,
-                    temporary_password=temp_password,
-                    role_name=Role.STUDENT,
-                    attributes={'custom:branch': lead.branch.code}
+        with transaction.atomic():
+            lead = Lead.objects.select_for_update().get(id=lead_id)
+            if lead.stage == Lead.STAGE_ADMITTED:
+                raise ConflictError(
+                    f"Lead '{lead.name}' is already admitted.", code="already_admitted",
                 )
-                cognito_sub = cognito_res.get('User', {}).get('Username', cognito_sub)
-            except Exception as e:
-                logger.warning(f"Cognito provisioning failed, using fallback sub: {str(e)}")
 
-        student_user.cognito_sub = cognito_sub
-        student_user.save()
+            course = Course.objects.get(id=course_id)
+            batch = Batch.objects.get(id=batch_id)
+            student_role = Role.objects.get(code=Role.STUDENT)
 
-        # 4. Create Student Profile (agreed/billed fee preserved on the profile)
-        enrollment_no = f"ENR/{lead.branch.code}/{timezone.now().year}/{uuid.uuid4().hex[:5].upper()}"
-        agreed_fee_decimal = agreed_fee if isinstance(agreed_fee, Decimal) else Decimal(str(agreed_fee or 0))
-        student_profile = StudentProfile.objects.create(
-            user=student_user,
-            reg_no=enrollment_no,
-            batch=batch,
-            agreed_fee=agreed_fee_decimal,
-        )
+            # --- student email (required; valid; not already registered) ------
+            student_email = (lead.email or "").strip()
+            if not student_email:
+                raise ValidationFailed(
+                    "A valid student email address is required to admit a lead.",
+                    code="email_required",
+                    field_errors={"email": ["This field is required."]},
+                )
+            try:
+                validate_email(student_email)
+            except DjangoValidationError as exc:
+                raise ValidationFailed(
+                    "A valid student email address is required to admit a lead.",
+                    code="invalid_email",
+                    field_errors={"email": list(exc.messages)},
+                ) from exc
+            if User.objects.filter(email__iexact=student_email, is_deleted=False).exists():
+                raise ConflictError(
+                    "A user with this email already exists.",
+                    code="email_taken",
+                    field_errors={"email": ["A user with this email already exists."]},
+                )
 
-        # 5. Course Enrolment. Enforce checkbox software-selection rules when
-        # `softwares` are submitted; persist the combined normalized list.
-        if softwares is not None:
-            normalized_softwares = normalize_and_validate_softwares(
-                course, softwares, domains
+            # --- initial username (provide or generate; unique) ---------------
+            first_name = lead.name.split()[0]
+            last_name = " ".join(lead.name.split()[1:]) if len(lead.name.split()) > 1 else ""
+
+            requested_username = (username or "").strip() if isinstance(username, str) else ""
+            if requested_username:
+                _validate_username(requested_username)
+                if User.objects.filter(username__iexact=requested_username).exists():
+                    raise ConflictError(
+                        f"The username '{requested_username}' is already taken.",
+                        code="username_taken",
+                        field_errors={"username": ["This username is already taken."]},
+                    )
+                final_username = requested_username
+            else:
+                final_username = _generate_unique_username(lead.name)
+
+            # --- initial password (provide or generate; validated) ------------
+            password_supplied = password is not None and password != ""
+            if password_supplied:
+                if not isinstance(password, str):
+                    raise ValidationFailed(
+                        "Password must be a string.",
+                        field_errors={"password": ["Enter a valid password."]},
+                    )
+                temp_password = password
+            else:
+                temp_password = AuthService.generate_temporary_password(16)
+
+            # 1. Create Django User (password stored hashed; never plaintext).
+            student_user = User(
+                username=final_username,
+                email=student_email,
+                first_name=first_name,
+                last_name=last_name,
+                role=student_role,
+                branch=lead.branch,
+                phone=lead.phone,
             )
-        else:
-            normalized_softwares = []
-        enrolment = CourseEnrolment.objects.create(
-            student=student_user,
-            course=course,
-            batch=batch,
-            status='ACTIVE',
-            softwares=normalized_softwares,
-        )
-        audit.record_audit(
-            actor=created_by_user,
-            action=audit.CREATE,
-            instance=enrolment,
-            changes={
-                "student": str(student_user.pk),
-                "course": str(course.pk),
-                "batch": str(batch.pk),
-                "softwares": list(enrolment.softwares or []),
-            },
-        )
+            # Project's single password policy (AUTH_PASSWORD_VALIDATORS); applies
+            # to staff-supplied AND generated temporary passwords.
+            AuthService.validate_password_strength(temp_password, user=student_user)
+            student_user.set_password(temp_password)
+            student_user.password_changed_at = timezone.now()
+            # First-login requirement: replace initial credentials before use.
+            student_user.must_change_password = True
+            student_user.save()
 
-        # 6. Admission record
-        admission = Admission.objects.create(
-            lead=lead,
-            student_user=student_user,
-            course=course,
-            batch=batch,
-            agreed_fee=agreed_fee,
-            admission_number=f"ADM-{uuid.uuid4().hex[:6].upper()}"
-        )
+            # 2. Provision AWS Cognito User (skipped unless COGNITO_ENABLED=true)
+            cognito_sub = f"sub-{uuid.uuid4()}"
+            if is_cognito_enabled():
+                try:
+                    cognito_res = cognito_service.create_user(
+                        email=student_email,
+                        temporary_password=temp_password,
+                        role_name=Role.STUDENT,
+                        attributes={'custom:branch': lead.branch.code}
+                    )
+                    cognito_sub = cognito_res.get('User', {}).get('Username', cognito_sub)
+                except Exception as e:
+                    logger.warning(f"Cognito provisioning failed, using fallback sub: {str(e)}")
 
-        # 7. Fee installment plan. Per-student schedule; not forced through one
-        # global course FeeStructure. Duration-driven scheduling + optional
-        # down payment; explicit ``installments`` still supported. Scheduled
-        # amounts reconcile exactly to agreed fee - down payment. Any
-        # ``down_payment`` is recorded atomically (Payment + Receipt).
-        from finance.services.finance_service import FinanceService
+            student_user.cognito_sub = cognito_sub
+            student_user.save(update_fields=['cognito_sub'])
 
-        fee_structure = FeeStructure.objects.filter(course=course, is_deleted=False).first()
-        duration_months = getattr(course, 'duration_months', None)
-        down_payment_decimal = down_payment if isinstance(down_payment, Decimal) else Decimal(str(down_payment or 0))
-        if installments is not None:
-            schedule = installments
-            num_inst = num_installments
-        else:
-            # duration-driven schedule; fall back to FeeStructure default count
-            num_inst = num_installments
-            if num_inst is None and not installment_duration:
-                num_inst = (fee_structure.num_installments if fee_structure else None) or None
-            schedule = None
-        FinanceService.create_fee_plan(
-            actor=created_by_user,
-            student_user=student_user,
-            agreed_fee=agreed_fee_decimal,
-            installments=schedule,
-            num_installments=num_inst,
-            fee_structure=fee_structure,
-            source=StudentFeePlan.SOURCE_LEAD_CONVERSION,
-            check_permissions=False,
-            installment_duration=installment_duration,
-            down_payment=down_payment_decimal,
-            down_payment_mode=down_payment_mode or 'CASH',
-            down_payment_reference=down_payment_reference,
-            first_payment_date=first_payment_date,
-            duration_months=duration_months,
-        )
-
-        # 8. Dispatch Welcome Email via AWS SESDownload Qwen
-        # For Mobile
-        # Chat on the go, have voice conversations, and ask about photos
-        
-        email_body = f"""
-        <h2>Welcome to {lead.branch.name} Coaching Institute!</h2>
-        <p>Dear {lead.name},</p>
-        <p>Congratulations! Your admission for <strong>{course.title}</strong> has been successfully processed.</p>
-        <p>Here are your login credentials for the Student Portal:</p>
-        <ul>
-            <li><strong>Portal URL:</strong> https://crm.coachinginstitute.com/login</li>
-            <li><strong>Username:</strong> {username}</li>
-            <li><strong>Temporary Password:</strong> {temp_password}</li>
-            <li><strong>Reg No:</strong> {enrollment_no}</li>
-            <li><strong>Batch:</strong> {batch.name}</li>
-        </ul>
-        <p>Please change your password upon your first login.</p>
-        <br>
-        <p>Best regards,<br>Admission Desk, {lead.branch.name}</p>
-        """
-        try:
-            notification_service.send_email(
-                recipient_email=lead.email,
-                subject=f"Welcome to {lead.branch.name} - Student Credentials",
-                body_html=email_body
+            # 3. Create Student Profile (agreed/billed fee preserved on the profile)
+            enrollment_no = f"ENR/{lead.branch.code}/{timezone.now().year}/{uuid.uuid4().hex[:5].upper()}"
+            agreed_fee_decimal = agreed_fee if isinstance(agreed_fee, Decimal) else Decimal(str(agreed_fee or 0))
+            student_profile = StudentProfile.objects.create(
+                user=student_user,
+                reg_no=enrollment_no,
+                batch=batch,
+                agreed_fee=agreed_fee_decimal,
             )
-        except Exception:
-            logger.warning("Welcome email failed; admission retained", exc_info=True)
 
-        # 9. Update Lead Stage to ADMITTED
-        lead.stage = Lead.STAGE_ADMITTED
-        lead.save()
+            # 4. Course Enrolment. Enforce checkbox software-selection rules when
+            # `softwares` are submitted; persist the combined normalized list.
+            if softwares is not None:
+                normalized_softwares = normalize_and_validate_softwares(
+                    course, softwares, domains
+                )
+            else:
+                normalized_softwares = []
+            enrolment = CourseEnrolment.objects.create(
+                student=student_user,
+                course=course,
+                batch=batch,
+                status='ACTIVE',
+                softwares=normalized_softwares,
+            )
+            audit.record_audit(
+                actor=created_by_user,
+                action=audit.CREATE,
+                instance=enrolment,
+                changes={
+                    "student": str(student_user.pk),
+                    "course": str(course.pk),
+                    "batch": str(batch.pk),
+                    "softwares": list(enrolment.softwares or []),
+                },
+            )
+
+            # 5. Admission record
+            admission = Admission.objects.create(
+                lead=lead,
+                student_user=student_user,
+                course=course,
+                batch=batch,
+                agreed_fee=agreed_fee,
+                admission_number=f"ADM-{uuid.uuid4().hex[:6].upper()}"
+            )
+
+            # 6. Fee installment plan. Per-student schedule; not forced through one
+            # global course FeeStructure. Duration-driven scheduling + optional
+            # down payment; explicit ``installments`` still supported. Scheduled
+            # amounts reconcile exactly to agreed fee - down payment. Any
+            # ``down_payment`` is recorded atomically (Payment + Receipt).
+            from finance.services.finance_service import FinanceService
+
+            fee_structure = FeeStructure.objects.filter(course=course, is_deleted=False).first()
+            duration_months = getattr(course, 'duration_months', None)
+            down_payment_decimal = down_payment if isinstance(down_payment, Decimal) else Decimal(str(down_payment or 0))
+            if installments is not None:
+                schedule = installments
+                num_inst = num_installments
+            else:
+                # duration-driven schedule; fall back to FeeStructure default count
+                num_inst = num_installments
+                if num_inst is None and not installment_duration:
+                    num_inst = (fee_structure.num_installments if fee_structure else None) or None
+                schedule = None
+            FinanceService.create_fee_plan(
+                actor=created_by_user,
+                student_user=student_user,
+                agreed_fee=agreed_fee_decimal,
+                installments=schedule,
+                num_installments=num_inst,
+                fee_structure=fee_structure,
+                source=StudentFeePlan.SOURCE_LEAD_CONVERSION,
+                check_permissions=False,
+                installment_duration=installment_duration,
+                down_payment=down_payment_decimal,
+                down_payment_mode=down_payment_mode or 'CASH',
+                down_payment_reference=down_payment_reference,
+                first_payment_date=first_payment_date,
+                duration_months=duration_months,
+            )
+
+            # 7. Update Lead Stage to ADMITTED (inside the transaction).
+            lead.stage = Lead.STAGE_ADMITTED
+            lead.save(update_fields=['stage', 'updated_at'])
+
+            # Capture non-secret context for the after-commit welcome email.
+            email_holder.update(
+                student_name=(student_user.get_full_name() or student_user.username),
+                reg_no=enrollment_no,
+                username=student_user.username,
+                student_email=student_email,
+            )
+
+        # --- welcome email AFTER commit, OUTSIDE the DB transaction ----------
+        welcome = _schedule_welcome_email(email_holder, temp_password)
 
         return {
             "lead_id": str(lead.id),
             "student_user_id": str(student_user.id),
-            "username": username,
+            "username": student_user.username,
             "reg_no": enrollment_no,
             # Compatibility alias for clients that still read the old key.
             "enrollment_number": enrollment_no,
             "admission_number": admission.admission_number,
-            "temporary_password": temp_password
+            # One-time initial credential for this admission flow + the emailed
+            # copy. Hashed at rest; never logged; NOT retained for retries.
+            "temporary_password": temp_password,
+            "must_change_password": True,
+            # Truthful, secret-free email-delivery status; email never rolls back admission.
+            "welcome_email": welcome.as_dict(),
         }
+
 
     @staticmethod
     @transaction.atomic
@@ -277,3 +366,89 @@ class LeadService:
             notes=notes
         )
         return lead
+
+
+def _assert_can_admit(actor) -> None:
+    """Only admissions/admin staff may convert a lead into a student account."""
+    if actor is None:
+        raise PermissionDeniedError("Only admissions and administrative staff can admit students.")
+    role_code = getattr(actor, "role_code", None)
+    if getattr(actor, "is_admin_role", False) or role_code in ADMISSION_ROLES:
+        return
+    raise PermissionDeniedError("Only admissions and administrative staff can admit students.")
+
+
+def _validate_username(value: str) -> None:
+    """Django username rules + length; domain error on violation."""
+    if len(value) > USERNAME_MAX_LENGTH:
+        raise ValidationFailed(
+            "Username is too long.",
+            field_errors={"username": [f"Ensure this field has no more than {USERNAME_MAX_LENGTH} characters."]},
+        )
+    try:
+        _username_validator(value)
+    except DjangoValidationError as exc:
+        raise ValidationFailed(
+            "Enter a valid username.",
+            field_errors={"username": list(exc.messages)},
+        ) from exc
+
+
+def _generate_unique_username(name: str) -> str:
+    """Unique ``std_<name>_<rand>`` username; retried against the DB."""
+    clean_name = "".join(e for e in (name or "").lower() if e.isalnum())
+    base = f"std_{clean_name[:8]}" or "std_student"
+    while True:
+        candidate = f"{base}_{uuid.uuid4().hex[:4]}"
+        if not User.objects.filter(username__iexact=candidate).exists():
+            return candidate
+
+
+def _schedule_welcome_email(email_holder: dict, temp_password: str):
+    """Send one welcome email after commit; never raise; truthful status.
+
+    Mirrors ``UserService.create_student``: network delivery happens on
+    ``transaction.on_commit``; when called inside an outer transaction the
+    status is ``scheduled``; otherwise delivery runs now and the final
+    status is returned. Secrets are sanitized by ``WelcomeEmailService``.
+    """
+    from accounts.services.welcome_email import (
+        ACCOUNT_RECOVERY_HINT,
+        STATUS_FAILED,
+        STATUS_SCHEDULED,
+        WelcomeEmailService,
+        WelcomeEmailStatus,
+    )
+
+    def _deliver_welcome() -> None:
+        try:
+            email_holder["welcome_email"] = WelcomeEmailService.send_admission_welcome(
+                student_name=email_holder["student_name"],
+                reg_no=email_holder["reg_no"],
+                username=email_holder["username"],
+                temporary_password=temp_password,
+                student_email=email_holder["student_email"],
+            )
+        except Exception:  # noqa: BLE001 - delivery boundary; never rolls back admission
+            # Sanitized: no password, API key, or message body.
+            logger.warning("welcome_email delivery failed (sanitized)", exc_info=False)
+            email_holder["welcome_email"] = WelcomeEmailStatus(
+                status=STATUS_FAILED,
+                reason="Welcome email could not be sent.",
+                follow_up=ACCOUNT_RECOVERY_HINT,
+            )
+
+    if transaction.get_connection().in_atomic_block:
+        # Outer transaction still open: defer; cannot report synchronous result.
+        transaction.on_commit(_deliver_welcome)
+        return WelcomeEmailStatus(
+            status=STATUS_SCHEDULED,
+            reason="Welcome email will be sent once the admission commits.",
+        )
+
+    # Not nested: deliver now, outside any transaction. Never raises.
+    transaction.on_commit(_deliver_welcome)
+    welcome = email_holder.get("welcome_email")
+    if isinstance(welcome, WelcomeEmailStatus):
+        return welcome
+    return WelcomeEmailStatus(status=STATUS_SCHEDULED)

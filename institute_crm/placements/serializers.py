@@ -180,6 +180,33 @@ class PlacementApplicationSerializer(serializers.ModelSerializer):
         return obj.student.batch.name if obj.student.batch_id and obj.student.batch else None
 
 
+class PlacementSummarySerializer(serializers.Serializer):
+    """Response shape for ``StudentPlacementViewSet.placement_summary``.
+
+    Mirrors ``PlacementService.placement_summary_for_student``. Schema-only:
+    the view returns the service dict directly; no runtime serialization change.
+    """
+
+    placement_status = serializers.CharField(allow_null=True)
+    is_placement_eligible = serializers.BooleanField()
+    resume_url = serializers.CharField(allow_null=True)
+    portfolio_url = serializers.CharField(allow_null=True)
+    linkedin_url = serializers.CharField(allow_null=True)
+    skills_summary = serializers.CharField(allow_null=True)
+    preferred_roles = serializers.ListField(child=serializers.CharField())
+    preferred_locations = serializers.ListField(child=serializers.CharField())
+    placed_company = serializers.CharField(allow_null=True)
+    placed_role = serializers.CharField(allow_null=True)
+    placed_package = serializers.CharField(allow_null=True)
+    placed_at = serializers.DateTimeField(allow_null=True)
+    eligible_offers = JobOfferSerializer(many=True)
+    interested_offers = JobOfferSerializer(many=True)
+    applied_offers = PlacementApplicationSerializer(many=True)
+    eligible_offers_count = serializers.IntegerField()
+    interested_offers_count = serializers.IntegerField()
+    applied_offers_count = serializers.IntegerField()
+
+
 class PlacementApplicationStatusSerializer(serializers.Serializer):
     status = serializers.ChoiceField(choices=PlacementApplication.STATUS_CHOICES, required=False)
     interview_date = serializers.DateTimeField(required=False, allow_null=True)

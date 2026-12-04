@@ -1,6 +1,7 @@
 """HTTP layer for placements. Thin views; business rules live in PlacementService."""
 from __future__ import annotations
 
+from drf_spectacular.utils import extend_schema
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
@@ -20,9 +21,11 @@ from placements.serializers import (
     PlacementApplicationStatusSerializer,
     PlacementProfileSerializer,
     PlacementProfileWriteSerializer,
+    PlacementSummarySerializer,
     SendBatchAlertSerializer,
 )
 from placements.services import PlacementService, assert_placement_manager, is_placement_manager
+from users_profiles.models import StudentProfile
 from users_profiles.serializers import StudentProfileSerializer
 
 
@@ -280,14 +283,28 @@ class PlacementAlertViewSet(viewsets.ReadOnlyModelViewSet):
         return Response(PlacementAlertSerializer(alert, context=self.get_serializer_context()).data, status=status.HTTP_201_CREATED)
 
 
-class StudentPlacementViewSet(viewsets.ViewSet):
-    """HR/staff view of students' placement data (branch-scoped)."""
+class StudentPlacementViewSet(viewsets.GenericViewSet):
+    """HR/staff view of students' placement data (branch-scoped).
+
+    GenericViewSet (not plain ViewSet) so drf-spectacular can resolve the
+    serializer; runtime behaviour is unchanged - `list`/`retrieve` return
+    StudentProfile, `placement-status` returns PlacementProfile,
+    `placement-summary` returns a structured dict.
+    """
 
     permission_classes = [IsAuthenticated]
     # Registration numbers can contain slashes (e.g. ENR/BR/2026/001). Custom
     # actions are also registered explicitly before the greedy detail route
     # (see placements.urls).
     lookup_value_regex = r'.+'
+    # Schema + introspection; data access goes through PlacementService scoping.
+    queryset = StudentProfile.objects.none()
+    serializer_class = StudentProfileSerializer
+
+    def get_serializer_class(self):
+        # Per-action serializers; `@extend_schema` on actions overrides request
+        # shape for schema generation without affecting runtime parsing here.
+        return self.serializer_class
 
     def list(self, request):
         params = request.query_params
@@ -313,6 +330,10 @@ class StudentPlacementViewSet(viewsets.ViewSet):
         student = PlacementService.get_student_for_actor(request.user, pk, require_manager=True)
         return Response(StudentProfileSerializer(student, context={"request": request}).data)
 
+    @extend_schema(
+        request=PlacementProfileWriteSerializer,
+        responses=PlacementProfileSerializer,
+    )
     @action(detail=True, methods=["patch", "post"], url_path="placement-status")
     def placement_status(self, request, pk=None):
         serializer = PlacementProfileWriteSerializer(data=request.data, partial=True)
@@ -322,6 +343,7 @@ class StudentPlacementViewSet(viewsets.ViewSet):
         )
         return Response(PlacementProfileSerializer(profile, context={"request": request}).data)
 
+    @extend_schema(responses=PlacementSummarySerializer)
     @action(detail=True, methods=["get"], url_path="placement-summary")
     def placement_summary(self, request, pk=None):
         student = PlacementService.get_student_for_actor(request.user, pk, require_manager=True)
