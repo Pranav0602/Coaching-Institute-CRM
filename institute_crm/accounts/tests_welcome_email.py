@@ -38,9 +38,8 @@ WELCOME_SETTINGS = dict(
     WELCOME_EMAIL_TEST_MODE=False,
     WELCOME_EMAIL_TEST_RECIPIENTS="",
     EMAIL_PROVIDER="console",
-    RESEND_API_KEY="",
-    RESEND_FROM_EMAIL="no-reply@verified.example.com",
-    RESEND_FROM_NAME="Infinite Graphix Technologies Private Limited",
+    DEFAULT_FROM_EMAIL="no-reply@verified.example.com",
+    EMAIL_FROM_NAME="Infinite Graphix Technologies Private Limited",
     STUDENT_PORTAL_LOGIN_URL="http://localhost:5173",
     INSTITUTE_NAME="Infinite Graphix Technologies Private Limited",
 )
@@ -145,7 +144,7 @@ class WelcomeConfigTests(TransactionTestCase):
     def _cfg(self, **kw):
         base = dict(
             enabled=True, provider="console", test_mode=False, test_recipients=(),
-            api_key="", from_email="no-reply@verified.example.com", from_name="X",
+            from_email="no-reply@verified.example.com", from_name="X",
             portal_url="http://localhost:5173", institute_name="I",
         )
         base.update(kw)
@@ -194,7 +193,7 @@ class WelcomeConfigTests(TransactionTestCase):
             student_email="a@x.com", config=self._cfg(from_email=""), provider=provider,
         )
         self.assertEqual(status.status, STATUS_NOT_CONFIGURED)
-        self.assertIn("RESEND_FROM_EMAIL", status.reason)
+        self.assertIn("GMAIL_FROM_EMAIL", status.reason)
         self.assertEqual(provider.calls, 0)
 
     def test_missing_portal_url_config(self):
@@ -206,26 +205,39 @@ class WelcomeConfigTests(TransactionTestCase):
         self.assertEqual(status.status, STATUS_NOT_CONFIGURED)
         self.assertEqual(provider.calls, 0)
 
-    def test_missing_resend_key(self):
+    def test_missing_smtp_credentials(self):
         provider = FakeProvider()
-        status = send_admission_welcome(
-            student_name="A", reg_no="R", username="u", temporary_password="p",
-            student_email="a@x.com", config=self._cfg(provider="resend", api_key=""), provider=provider,
-        )
+        with override_settings(EMAIL_HOST_USER="", EMAIL_HOST_PASSWORD=""):
+            status = send_admission_welcome(
+                student_name="A", reg_no="R", username="u", temporary_password="p",
+                student_email="a@x.com", config=self._cfg(provider="smtp"), provider=provider,
+            )
         self.assertEqual(status.status, STATUS_NOT_CONFIGURED)
-        self.assertIn("RESEND_API_KEY", status.reason)
+        self.assertIn("EMAIL_HOST_USER", status.reason)
+        self.assertEqual(provider.calls, 0)
+
+    def test_missing_gmail_app_password(self):
+        provider = FakeProvider()
+        with override_settings(EMAIL_HOST_USER="g@gmail.com", EMAIL_HOST_PASSWORD=""):
+            status = send_admission_welcome(
+                student_name="A", reg_no="R", username="u", temporary_password="p",
+                student_email="a@x.com", config=self._cfg(provider="smtp"), provider=provider,
+            )
+        self.assertEqual(status.status, STATUS_NOT_CONFIGURED)
+        self.assertIn("EMAIL_HOST_PASSWORD", status.reason)
         self.assertEqual(provider.calls, 0)
 
     def test_provider_error_does_not_raise_and_does_not_leak_secrets(self):
-        secret = "re_supersecretKEY123456"
+        app_pw = "gmail-app-password-not-real"
         pw = "TempP@ssw0rd!xyz"
-        provider = FakeProvider(raise_exc=RuntimeError(f"provider exploded key={secret} pw={pw}"))
-        status = send_admission_welcome(
-            student_name="A", reg_no="R", username="u", temporary_password=pw,
-            student_email="a@x.com", config=self._cfg(api_key=secret, provider="resend"), provider=provider,
-        )
+        provider = FakeProvider(raise_exc=RuntimeError(f"provider exploded app_password={app_pw} pw={pw}"))
+        with override_settings(EMAIL_HOST_USER="g@gmail.com", EMAIL_HOST_PASSWORD=app_pw):
+            status = send_admission_welcome(
+                student_name="A", reg_no="R", username="u", temporary_password=pw,
+                student_email="a@x.com", config=self._cfg(provider="smtp"), provider=provider,
+            )
         self.assertEqual(status.status, STATUS_FAILED)
-        self.assertNotIn(secret, status.reason or "")
+        self.assertNotIn(app_pw, status.reason or "")
         self.assertNotIn(pw, status.reason or "")
         self.assertIsNotNone(status.follow_up)
 
@@ -318,7 +330,7 @@ class AdmissionWelcomeIntegrationTests(TransactionTestCase):
         self.assertFalse(User.objects.filter(username="asha").exists())
 
     def test_email_error_does_not_roll_back_committed_admission(self):
-        provider = FakeProvider(raise_exc=RuntimeError("resend down key=re_supersecretKEY123456"))
+        provider = FakeProvider(raise_exc=RuntimeError("smtp down key=re_supersecretKEY123456"))
         from unittest.mock import patch
         with patch("accounts.services.welcome_email.get_email_provider", return_value=provider):
             res = self.client.post(CREATE_URL, self._payload(), format="json")

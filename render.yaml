@@ -78,8 +78,23 @@ services:
       # every subdomain is HTTPS-ready and the domain owner opts in.
       - key: SECURE_HSTS_SECONDS
         value: "31536000"
-      # Transactional student-admission welcome email. Nothing sends unless
-      # WELCOME_EMAIL_ENABLED=true. Resend key is a deployment secret (never in repo).
+      # Transactional email. Django SMTP backend via Gmail (smtp.gmail.com:587, TLS).
+      # Nothing sends unless WELCOME_EMAIL_ENABLED=true + EMAIL_PROVIDER=smtp.
+      # Gmail app password is a deployment secret (never in repo).
+      - key: EMAIL_BACKEND
+        value: django.core.mail.backends.smtp.EmailBackend
+      - key: EMAIL_HOST
+        value: smtp.gmail.com
+      - key: EMAIL_PORT
+        value: "587"
+      - key: EMAIL_USE_TLS
+        value: "true"
+      - key: GMAIL_USERNAME
+        sync: false
+      - key: GMAIL_APP_PASSWORD
+        sync: false
+      - key: GMAIL_FROM_EMAIL
+        sync: false
       - key: EMAIL_PROVIDER
         value: console
       - key: WELCOME_EMAIL_ENABLED
@@ -87,12 +102,6 @@ services:
       - key: WELCOME_EMAIL_TEST_MODE
         value: "true"
       - key: WELCOME_EMAIL_TEST_RECIPIENTS
-        sync: false
-      - key: RESEND_API_KEY
-        sync: false
-      - key: RESEND_FROM_EMAIL
-        sync: false
-      - key: RESEND_FROM_NAME
         sync: false
       - key: STUDENT_PORTAL_LOGIN_URL
         sync: false

@@ -212,7 +212,7 @@ courses + branch, batches, **students enrolled per assigned course**, weekly/tod
 teacher's own assignments and branch.
 
 
-## Student admission welcome email (Resend, temporary provider)
+## Student admission welcome email (Gmail SMTP)
 
 When a new student is admitted via `POST /api/v1/accounts/users/create-student/`,
 exactly one **welcome email** is sent **after** the admission transaction commits,
@@ -242,37 +242,61 @@ Subject: `Welcome to the Graphix Family! | Student Portal Login Details`.
 Placeholders `[Student Name]`, `[Registration ID]`, `[Username]`, `[Password]`,
 `[Student Portal Link]` map to name, `StudentProfile.reg_no`, `User.username`,
 the temporary password, and `STUDENT_PORTAL_LOGIN_URL`. Sending happens only
-backend-side; the browser never receives a Resend key or calls Resend. Provider
-is a small adapter (`accounts/services/email_provider.py`); `console` (sanitized
-local log, no network) for dev/tests, `resend` uses the official Resend SDK.
-Nothing sends by default.
+backend-side; the browser never receives Gmail credentials and never calls
+Gmail. Provider is a small adapter (`accounts/services/email_provider.py`);
+`console` (sanitized local log, no network) for dev/tests, `smtp` sends through
+Django's SMTP email backend, configured for Gmail. Nothing sends by default.
+
+### Email backend (Django SMTP via Gmail)
+`institute_crm/settings.py` configures Django's
+`django.core.mail.backends.smtp.EmailBackend` for Gmail SMTP:
+
+```
+EMAIL_BACKEND=django.core.mail.backends.smtp.EmailBackend   # default
+EMAIL_HOST=smtp.gmail.com                                   # default
+EMAIL_PORT=587                                              # default
+EMAIL_USE_TLS=true                                          # default (STARTTLS)
+```
 
 ### Environment (backend only; `.env` is git-ignored; never commit secrets)
 Set in `institute_crm/.env` or deployment secrets. Full list in
 `institute_crm/.env.example`.
 
 ```
-EMAIL_PROVIDER=console                 # console (default) | resend
+GMAIL_USERNAME=                        # Gmail account username/address for SMTP auth
+GMAIL_APP_PASSWORD=                    # 16-char Gmail APP PASSWORD (not the account password);
+                                       #   https://myaccount.google.com/apppasswords (needs 2FA);
+                                       #   backend-only; never commit/log/echo
+GMAIL_FROM_EMAIL=                      # sender address; the Gmail account address (or alias)
+EMAIL_FROM_NAME=                       # optional sender display name; defaults to institute name
+```
+
+Django-named aliases are also accepted: `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`,
+`DEFAULT_FROM_EMAIL`. No credentials are hardcoded; **no mail is attempted
+without a configured Gmail username, app password, and sender address.**
+
+### Welcome-email delivery settings
+```
+EMAIL_PROVIDER=console                 # console (default) | smtp
 WELCOME_EMAIL_ENABLED=false            # MUST be true to send
 WELCOME_EMAIL_TEST_MODE=true           # test mode (default) is FAIL CLOSED
 WELCOME_EMAIL_TEST_RECIPIENTS=         # comma-separated allowlist; empty => refuse
-RESEND_API_KEY=                        # backend-only; never commit/log/echo
-RESEND_FROM_EMAIL=                     # sender on a domain VERIFIED in Resend
-RESEND_FROM_NAME=
 STUDENT_PORTAL_LOGIN_URL=              # e.g. http://localhost:5173
 INSTITUTE_NAME=Infinite Graphix Technologies Private Limited
 ```
 
-### Enable temporary Resend testing
-1. **Revoke + rotate any key that was pasted into chat/logs.** Create a FRESH
-   key at `https://resend.com/api-keys`; put it ONLY in ignored
-   `institute_crm/.env` (`RESEND_API_KEY=...`) or a deployment secret. Never
-   commit it, paste it into examples/tests/frontend, or log it.
-2. **Verify a sender domain in Resend** (or use Resend's test sender where
-   allowed). `RESEND_FROM_EMAIL` must be an address on a domain verified in
-   Resend; a verified sender is required before sending.
+### Enable Gmail sending
+1. Create a Gmail account; enable **2-Step Verification**; generate a
+   **Gmail app password** at `https://myaccount.google.com/apppasswords`.
+   Never use or commit the normal account password. Never paste credentials
+   into chat, examples, tests, frontend, or logs; a leaked app password should
+   be **revoked + regenerated** in Google Account settings.
+2. Put values ONLY in ignored `institute_crm/.env` or deployment secrets:
+   `GMAIL_USERNAME=your-gmail@gmail.com`,
+   `GMAIL_APP_PASSWORD=<16-char app password>`,
+   `GMAIL_FROM_EMAIL=your-gmail@gmail.com` (must match the account or an alias).
 3. Set `STUDENT_PORTAL_LOGIN_URL` to your frontend sign-in URL.
-4. **Test mode (recommended):** `EMAIL_PROVIDER=resend`,
+4. **Test mode (recommended):** `EMAIL_PROVIDER=smtp`,
    `WELCOME_EMAIL_ENABLED=true`, `WELCOME_EMAIL_TEST_MODE=true`,
    `WELCOME_EMAIL_TEST_RECIPIENTS=your-test-inbox@example.com`. Mail goes ONLY
    to the allowlist, never the student's real address; one student's credentials
@@ -281,8 +305,9 @@ INSTITUTE_NAME=Infinite Graphix Technologies Private Limited
 5. **Disable:** `WELCOME_EMAIL_ENABLED=false` (nothing sends) or
    `EMAIL_PROVIDER=console`. Admission always succeeds regardless of email.
 
-**Security:** API key read only from backend env/secrets; sanitized diagnostics
-(no request bodies, keys, passwords, or credential-bearing content in logs);
-network delivery outside the DB transaction and cannot roll back admission;
-authorization, branch isolation, enrolment, fee-plan, sign-in, and recovery are
-unchanged. No DB model or queue added.
+**Security:** Gmail username, app password, and sender read only from backend
+env/secrets; sanitized diagnostics (no request bodies, app passwords, keys,
+passwords, or credential-bearing content in logs); network delivery outside the
+DB transaction and cannot roll back admission; authorization, branch isolation,
+enrolment, fee-plan, sign-in, and recovery are unchanged. No DB model or queue
+added.

@@ -1,7 +1,7 @@
 """Focused tests: initial login credentials during lead admission.
 
 Covers staff-provided vs generated username/password, project validation rules,
-uniqueness, email handling, atomicity, authorization, the Resend welcome-email
+uniqueness, email handling, atomicity, authorization, the Gmail SMTP welcome-email
 integration, and no-plaintext / no-log guarantees. No real network calls.
 """
 from __future__ import annotations
@@ -25,10 +25,11 @@ WELCOME_SETTINGS = dict(
     WELCOME_EMAIL_ENABLED=True,
     WELCOME_EMAIL_TEST_MODE=False,
     WELCOME_EMAIL_TEST_RECIPIENTS="",
-    EMAIL_PROVIDER="resend",
-    RESEND_API_KEY="re_TESTKEY_testkeyTESTKEY1234",
-    RESEND_FROM_EMAIL="no-reply@verified.example.com",
-    RESEND_FROM_NAME="Infinite Graphix Technologies Private Limited",
+    EMAIL_PROVIDER="smtp",
+    EMAIL_HOST_USER="crm-tests@gmail.example",
+    EMAIL_HOST_PASSWORD="not-a-real-gmail-app-password-0000",
+    DEFAULT_FROM_EMAIL="no-reply@verified.example.com",
+    EMAIL_FROM_NAME="Infinite Graphix Technologies Private Limited",
     STUDENT_PORTAL_LOGIN_URL="http://localhost:5173",
     INSTITUTE_NAME="Infinite Graphix Technologies Private Limited",
 )
@@ -37,7 +38,7 @@ STRONG_PW = "Sup3r!SecretPass"
 
 
 class FakeProvider:
-    name = "resend"
+    name = "smtp"
 
     def __init__(self, *, ok=True, raise_exc=None, seen=None):
         self.ok = ok
@@ -243,7 +244,7 @@ class AdmissionCredentialsTests(TransactionTestCase):
     # ------------------------------------------------------- email delivery
 
     @override_settings(**WELCOME_SETTINGS)
-    def test_credentials_sent_via_resend_integration_after_commit(self):
+    def test_credentials_sent_via_gmail_smtp_integration_after_commit(self):
         seen = []
         provider = FakeProvider(seen=seen)
         original = provider.send
@@ -266,7 +267,7 @@ class AdmissionCredentialsTests(TransactionTestCase):
         # the message carries the exact credentials
         self.assertIn("Username: asha.student", msg.text)
         self.assertIn(f"Password: {STRONG_PW}", msg.text)
-        self.assertEqual(msg.from_email, WELCOME_SETTINGS["RESEND_FROM_EMAIL"])
+        self.assertEqual(msg.from_email, WELCOME_SETTINGS["DEFAULT_FROM_EMAIL"])
         # truthful secret-free status
         self.assertEqual(res["welcome_email"]["status"], STATUS_SENT, res["welcome_email"])
         self.assertTrue(res["welcome_email"]["sent"])
@@ -286,8 +287,8 @@ class AdmissionCredentialsTests(TransactionTestCase):
 
     @override_settings(**WELCOME_SETTINGS)
     def test_email_delivery_failure_does_not_roll_back_or_leak(self):
-        secret_key = WELCOME_SETTINGS["RESEND_API_KEY"]
-        provider = FakeProvider(raise_exc=RuntimeError(f"resend down key={secret_key} pw={STRONG_PW}"))
+        secret_key = WELCOME_SETTINGS["EMAIL_HOST_PASSWORD"]
+        provider = FakeProvider(raise_exc=RuntimeError(f"smtp down key={secret_key} pw={STRONG_PW}"))
         with patch("accounts.services.welcome_email.get_email_provider", return_value=provider):
             with self.assertLogs("institute_crm", level="DEBUG") as logs:
                 res = self._convert(username="asha.student", password=STRONG_PW)

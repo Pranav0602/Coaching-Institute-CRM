@@ -8,21 +8,26 @@ provider is chosen by ``settings.EMAIL_PROVIDER``:
 * ``console`` (default) - development / automated tests. No network, no secrets.
   Emits *sanitized* diagnostics only; it never logs message bodies, which may
   contain a one-time credential.
-* ``resend`` - the official `Resend <https://resend.com>`_ SDK. Reads the API
-  key ONLY from ``settings.RESEND_API_KEY`` (backend environment). The key is
-  never exposed to clients, logged, echoed in errors, or written to tracked
-  files. This is a temporary provider; swapping it out requires no change to
-  admission logic - implement :class:`EmailProvider` and register it.
+* ``smtp`` - send through Django's configured email backend. The project
+  configures ``django.core.mail.backends.smtp.EmailBackend`` for Gmail SMTP
+  (``smtp.gmail.com``, port 587, TLS). The Gmail username, app password and
+  sender address are read ONLY from backend settings/environment
+  (``EMAIL_HOST_USER`` / ``EMAIL_HOST_PASSWORD`` / ``DEFAULT_FROM_EMAIL``;
+  env ``GMAIL_USERNAME`` / ``GMAIL_APP_PASSWORD`` / ``GMAIL_FROM_EMAIL``).
+  Credentials are never exposed to clients, logged, echoed in errors, or
+  written to tracked files. Swapping providers requires no change to admission
+  logic - implement :class:`EmailProvider` and register it.
 
-Sending is only attempted when ``settings.WELCOME_EMAIL_ENABLED`` is true and
-the caller (``WelcomeEmailService``) has validated configuration. Nothing here
-ever makes a network call in tests; providers are injected/mocked.
+Sending is only attempted when ``settings.WELCOME_EMAIL_ENABLED`` is true, the
+caller (``WelcomeEmailService``) has validated configuration, and Gmail SMTP
+credentials are present. Nothing here ever makes a network call in tests;
+providers are injected/mocked. No real email is sent without credentials.
 
 Security notes
 --------------
 * Never log ``message.html`` / ``message.text`` - they contain a temporary
   password. Only sanitized metadata is logged.
-* :func:`sanitize_diagnostic` strips secrets (API key, password) and truncates.
+* :func:`sanitize_diagnostic` strips secrets (app password, password) and truncates.
 * No attachments, no tracking pixels.
 """
 from __future__ import annotations
@@ -36,7 +41,7 @@ logger = logging.getLogger("institute_crm.accounts.email")
 
 #: Provider identifiers (``settings.EMAIL_PROVIDER``).
 PROVIDER_CONSOLE = "console"
-PROVIDER_RESEND = "resend"
+PROVIDER_SMTP = "smtp"
 
 #: Safe, actionable guidance shown when a message cannot be delivered. Never
 #: contains a secret; staff are pointed at the existing account-recovery flow.
@@ -48,9 +53,9 @@ ACCOUNT_RECOVERY_HINT = (
 
 _MAX_DIAGNOSTIC = 300
 _SECRET_PATTERNS = [
-    # Resend keys (re_...), generic bearer tokens, anything labelled secret.
+    # Bearer-token-shaped keys, generic bearer tokens, app passwords, anything labelled secret.
     re.compile(r"re_[A-Za-z0-9_-]{6,}", re.IGNORECASE),
-    re.compile(r"(?i)(api[_-]?key|secret|token|password)\s*[:=]\s*\S+"),
+    re.compile(r"(?i)(api[_-]?key|app[_-]?password|secret|token|password)\s*[:=]\s*\S+"),
 ]
 
 
@@ -144,55 +149,62 @@ class ConsoleEmailProvider(EmailProvider):
         return EmailSendResult(ok=True, provider=self.name, provider_message_id=None)
 
 
-class ResendEmailProvider(EmailProvider):
-    """Official Resend SDK provider.
+class SMTPEmailProvider(EmailProvider):
+    """Send through Django's configured email backend (Gmail SMTP).
 
-    The API key is read only from backend settings and passed straight to the
-    SDK; it is never logged or returned. All provider errors are caught at this
-    boundary and re-raised as a sanitized :class:`EmailSendResult`.
+    Uses ``django.core.mail`` so ``settings.EMAIL_BACKEND`` applies; the project
+    configures ``django.core.mail.backends.smtp.EmailBackend`` for Gmail
+    (``smtp.gmail.com``, port 587, TLS). The Gmail username, app password and
+    sender address come only from backend settings/environment; they are never
+    logged, returned, or echoed in errors. All provider errors are caught at
+    this boundary and re-raised as a sanitized :class:`EmailSendResult`.
+
+    No network call is attempted unless Gmail SMTP credentials are configured.
     """
 
-    name = PROVIDER_RESEND
-
-    def __init__(self, api_key: str):
-        self._api_key = api_key
+    name = PROVIDER_SMTP
 
     def send(self, message: EmailMessage) -> EmailSendResult:
-        try:
-            import resend  # official SDK; lazy so tests/console need no dependency
-        except Exception as exc:  # pragma: no cover - dependency missing
-            logger.warning("Resend SDK unavailable: %s", sanitize_diagnostic(exc))
+        from django.conf import settings
+        from django.core.mail import EmailMultiAlternatives
+
+        host_user = str(getattr(settings, "EMAIL_HOST_USER", "") or "").strip()
+        host_password = str(getattr(settings, "EMAIL_HOST_PASSWORD", "") or "").strip()
+
+        # SECRETS: stripped from diagnostics; never logged or returned.
+        secrets = tuple(s for s in (host_password, host_user) if s)
+
+        if not host_user or not host_password:
             return EmailSendResult(
-                ok=False, provider=self.name, error_code="sdk_unavailable",
-                error_message="The Resend SDK is not installed on the backend.",
+                ok=False, provider=self.name, error_code="not_configured",
+                error_message=(
+                    "Gmail SMTP credentials are not configured on the backend "
+                    "(EMAIL_HOST_USER / EMAIL_HOST_PASSWORD). No mail was attempted."
+                ),
             )
 
         try:
-            resend.api_key = self._api_key
-            params = {
-                "from": _format_from(message.from_name, message.from_email),
-                "to": list(message.to),
-                "subject": message.subject,
-                "html": message.html,
-                "text": message.text,
-            }
-            if message.headers:
-                params["headers"] = dict(message.headers)
-            response = resend.Emails.send(params)  # type: ignore[arg-type]
-            message_id = None
-            if isinstance(response, dict):
-                message_id = response.get("id") or response.get("message_id")
-            else:
-                message_id = getattr(response, "id", None)
-            return EmailSendResult(
-                ok=True, provider=self.name,
-                provider_message_id=(sanitize_diagnostic(message_id) or None),
+            msg = EmailMultiAlternatives(
+                subject=message.subject,
+                body=message.text,
+                from_email=_format_from(message.from_name, message.from_email),
+                to=list(message.to),
+                headers=dict(message.headers) or None,
             )
+            msg.attach_alternative(message.html, "text/html")
+            sent = msg.send(fail_silently=False)
+            ok = bool(sent)
+            if not ok:
+                return EmailSendResult(
+                    ok=False, provider=self.name, error_code="not_sent",
+                    error_message="The SMTP backend reported no messages sent.",
+                )
+            return EmailSendResult(ok=True, provider=self.name, provider_message_id=None)
         except Exception as exc:  # noqa: BLE001 - provider boundary: sanitize & swallow
-            safe = sanitize_diagnostic(exc, secrets=(self._api_key,))
+            safe = sanitize_diagnostic(exc, secrets=secrets)
             code = type(exc).__name__
             logger.warning(
-                "Resend delivery failed provider=%s code=%s recipients=%d from_domain=%s "
+                "SMTP delivery failed provider=%s code=%s recipients=%d from_domain=%s "
                 "detail=%s",
                 self.name, code, len(message.to), _domain_of(message.from_email), safe,
             )
@@ -210,9 +222,9 @@ def _format_from(name: str, email: str) -> str:
     return email
 
 
-def get_email_provider(provider_name: str | None, *, api_key: str = "") -> EmailProvider:
+def get_email_provider(provider_name: str | None) -> EmailProvider:
     """Construct the configured provider. Unknown names fall back to console."""
     name = (provider_name or PROVIDER_CONSOLE).strip().lower()
-    if name == PROVIDER_RESEND:
-        return ResendEmailProvider(api_key=api_key)
+    if name == PROVIDER_SMTP:
+        return SMTPEmailProvider()
     return ConsoleEmailProvider()

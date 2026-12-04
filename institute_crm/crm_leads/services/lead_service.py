@@ -46,7 +46,7 @@ class LeadService:
         3. Provisions AWS Cognito User.
         4. Creates StudentProfile & CourseEnrolment.
         5. Generates Fee Installments.
-        6. Sends welcome email (initial credentials) via the Resend integration.
+        6. Sends welcome email (initial credentials) via Gmail SMTP (Django email backend).
         7. Updates Lead stage to 'Admitted'.
 
         Credentials
@@ -430,7 +430,7 @@ def _schedule_welcome_email(email_holder: dict, temp_password: str):
                 student_email=email_holder["student_email"],
             )
         except Exception:  # noqa: BLE001 - delivery boundary; never rolls back admission
-            # Sanitized: no password, API key, or message body.
+            # Sanitized: no password, app password, or message body.
             logger.warning("welcome_email delivery failed (sanitized)", exc_info=False)
             email_holder["welcome_email"] = WelcomeEmailStatus(
                 status=STATUS_FAILED,

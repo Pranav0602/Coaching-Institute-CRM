@@ -17,9 +17,10 @@ Security posture
   allowlist in ``WELCOME_EMAIL_TEST_RECIPIENTS`` is required; mail goes ONLY
   to those test addresses, never silently to the student's real address. One
   student's credentials per message; no shared-inbox digests.
-* Sender must be a verified Resend address/domain. Configuration is validated
-  before sending; failures return a safe, actionable status and never raise
-  into the admission flow.
+* Sender must be a Gmail account address (or configured alias); Gmail SMTP
+  credentials (app password) are read from backend environment. Configuration
+  is validated before sending; failures return a safe, actionable status and
+  never raise into the admission flow.
 * Email errors never roll back a committed admission.
 
 Exact Graphix wording is preserved; only the four documented placeholders are
@@ -40,6 +41,7 @@ from accounts.services.email_provider import (
     EmailMessage,
     EmailSendResult,
     PROVIDER_CONSOLE,
+    PROVIDER_SMTP,
     get_email_provider,
     sanitize_diagnostic,
 )
@@ -253,7 +255,6 @@ class WelcomeEmailConfig:
     provider: str
     test_mode: bool
     test_recipients: tuple[str, ...]
-    api_key: str
     from_email: str
     from_name: str
     portal_url: str
@@ -299,10 +300,10 @@ def load_config() -> WelcomeEmailConfig:
         provider=(_setting("EMAIL_PROVIDER", PROVIDER_CONSOLE).strip().lower() or PROVIDER_CONSOLE),
         test_mode=_bool_setting("WELCOME_EMAIL_TEST_MODE", True),
         test_recipients=_split_recipients(getattr(settings, "WELCOME_EMAIL_TEST_RECIPIENTS", "")),
-        # SECRET: backend-only, read from environment; never logged or returned.
-        api_key=_setting("RESEND_API_KEY", "").strip(),
-        from_email=_setting("RESEND_FROM_EMAIL", "").strip(),
-        from_name=_setting("RESEND_FROM_NAME", "").strip(),
+        # Sender address (Gmail account / alias); backend-only, from environment.
+        from_email=_setting("DEFAULT_FROM_EMAIL", "").strip(),
+        # Display name defaults to the institute name when empty.
+        from_name=_setting("EMAIL_FROM_NAME", "").strip(),
         portal_url=_setting("STUDENT_PORTAL_LOGIN_URL", "").strip(),
         institute_name=_setting("INSTITUTE_NAME", DEFAULT_INSTITUTE_NAME).strip() or DEFAULT_INSTITUTE_NAME,
     )
@@ -347,14 +348,25 @@ def send_admission_welcome(
         )
 
     # --- validate configuration before sending; safe actionable error -------
-    if cfg.provider == "resend":
-        if not cfg.api_key:
+    if cfg.provider == PROVIDER_SMTP:
+        if not _setting("EMAIL_HOST_USER", "").strip():
             return WelcomeEmailStatus(
                 status=STATUS_NOT_CONFIGURED, provider=cfg.provider,
                 reason=(
-                    "RESEND_API_KEY is not set on the backend. Add a freshly rotated key "
-                    "to backend environment configuration (never commit it); a key pasted "
-                    "into chat or logs must be revoked and replaced."
+                    "EMAIL_HOST_USER is not set on the backend. Add the Gmail username "
+                    "(GMAIL_USERNAME) to backend environment configuration; never commit "
+                    "it, and never paste credentials into chat or logs."
+                ),
+                follow_up=_RECOVERY_GUIDANCE, test_mode=cfg.test_mode,
+            )
+        if not _setting("EMAIL_HOST_PASSWORD", "").strip():
+            return WelcomeEmailStatus(
+                status=STATUS_NOT_CONFIGURED, provider=cfg.provider,
+                reason=(
+                    "EMAIL_HOST_PASSWORD is not set on the backend. Add the Gmail app "
+                    "password (GMAIL_APP_PASSWORD, not the account password) to backend "
+                    "environment configuration; never commit it, and never paste "
+                    "credentials into chat or logs."
                 ),
                 follow_up=_RECOVERY_GUIDANCE, test_mode=cfg.test_mode,
             )
@@ -362,8 +374,9 @@ def send_admission_welcome(
         return WelcomeEmailStatus(
             status=STATUS_NOT_CONFIGURED, provider=cfg.provider,
             reason=(
-                "RESEND_FROM_EMAIL is not set to a valid sender address. Use an address "
-                "on a domain verified in Resend."
+                "GMAIL_FROM_EMAIL is not set to a valid sender address. Set the sender "
+                "address (DEFAULT_FROM_EMAIL) to the Gmail account address or a "
+                "configured alias."
             ),
             follow_up=_RECOVERY_GUIDANCE, test_mode=cfg.test_mode,
         )
@@ -423,15 +436,16 @@ def send_admission_welcome(
         from_name=sender_name,
     )
 
-    active_provider = provider or get_email_provider(
-        cfg.provider, api_key=cfg.api_key
-    )
+    active_provider = provider or get_email_provider(cfg.provider)
+
+    # SECRET: Gmail app password; stripped from any diagnostic. Never logged/returned.
+    smtp_secret = _setting("EMAIL_HOST_PASSWORD", "").strip()
 
     try:
         result: EmailSendResult = active_provider.send(message)
     except Exception as exc:  # noqa: BLE001 - provider boundary: never propagate
         safe = sanitize_diagnostic(
-            exc, secrets=(cfg.api_key, temporary_password, ctx.username, *recipients)
+            exc, secrets=(smtp_secret, temporary_password, ctx.username, *recipients)
         )
         logger.warning(
             "welcome_email delivery failed provider=%s code=%s recipients=%d detail=%s",
@@ -450,7 +464,7 @@ def send_admission_welcome(
         )
 
     safe_reason = sanitize_diagnostic(
-        result.error_message, secrets=(cfg.api_key, temporary_password, ctx.username, *recipients)
+        result.error_message, secrets=(smtp_secret, temporary_password, ctx.username, *recipients)
     )
     return WelcomeEmailStatus(
         status=STATUS_FAILED, provider=result.provider,
