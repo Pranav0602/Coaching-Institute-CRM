@@ -267,13 +267,14 @@ GMAIL_USERNAME=                        # Gmail account username/address for SMTP
 GMAIL_APP_PASSWORD=                    # 16-char Gmail APP PASSWORD (not the account password);
                                        #   https://myaccount.google.com/apppasswords (needs 2FA);
                                        #   backend-only; never commit/log/echo
-GMAIL_FROM_EMAIL=                      # sender address; the Gmail account address (or alias)
+GMAIL_FROM_EMAIL=                      # optional; defaults to GMAIL_USERNAME (or use a configured alias)
 EMAIL_FROM_NAME=                       # optional sender display name; defaults to institute name
 ```
 
 Django-named aliases are also accepted: `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`,
-`DEFAULT_FROM_EMAIL`. No credentials are hardcoded; **no mail is attempted
-without a configured Gmail username, app password, and sender address.**
+`DEFAULT_FROM_EMAIL`. If neither sender variable is set, the Gmail username is
+used as the sender. No credentials are hardcoded; **no mail is attempted
+without a configured Gmail username and app password.**
 
 ### Welcome-email delivery settings
 ```
@@ -293,8 +294,9 @@ INSTITUTE_NAME=Infinite Graphix Technologies Private Limited
    be **revoked + regenerated** in Google Account settings.
 2. Put values ONLY in ignored `institute_crm/.env` or deployment secrets:
    `GMAIL_USERNAME=your-gmail@gmail.com`,
-   `GMAIL_APP_PASSWORD=<16-char app password>`,
-   `GMAIL_FROM_EMAIL=your-gmail@gmail.com` (must match the account or an alias).
+   `GMAIL_APP_PASSWORD=<16-char app password>`. The Gmail username is used as
+   the sender by default; set `GMAIL_FROM_EMAIL=your-gmail@gmail.com` only to
+   override it with the account address or a configured alias.
 3. Set `STUDENT_PORTAL_LOGIN_URL` to your frontend sign-in URL.
 4. **Test mode (recommended):** `EMAIL_PROVIDER=smtp`,
    `WELCOME_EMAIL_ENABLED=true`, `WELCOME_EMAIL_TEST_MODE=true`,

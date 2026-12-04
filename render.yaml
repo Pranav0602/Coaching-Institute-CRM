@@ -94,6 +94,7 @@ services:
       - key: GMAIL_APP_PASSWORD
         sync: false
       - key: GMAIL_FROM_EMAIL
+        # Optional; defaults to GMAIL_USERNAME. Set only to use a configured alias.
         sync: false
       - key: EMAIL_PROVIDER
         value: console

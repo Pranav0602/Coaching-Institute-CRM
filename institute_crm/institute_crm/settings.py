@@ -563,8 +563,14 @@ EMAIL_HOST_USER = env_str("GMAIL_USERNAME", env_str("EMAIL_HOST_USER", ""))
 EMAIL_HOST_PASSWORD = env_str("GMAIL_APP_PASSWORD", env_str("EMAIL_HOST_PASSWORD", ""))
 # Sender address for outgoing mail; read from the environment. With Gmail SMTP
 # this must be the Gmail account address (or a configured alias).
-# (Alias env name: DEFAULT_FROM_EMAIL.)
-DEFAULT_FROM_EMAIL = env_str("GMAIL_FROM_EMAIL", env_str("DEFAULT_FROM_EMAIL", ""))
+# GMAIL_FROM_EMAIL and Django's DEFAULT_FROM_EMAIL can override the authenticated
+# Gmail address; otherwise use the Gmail login as the sender. This lets a basic
+# Gmail setup work with only GMAIL_USERNAME and GMAIL_APP_PASSWORD configured.
+DEFAULT_FROM_EMAIL = (
+    env_str("GMAIL_FROM_EMAIL", "").strip()
+    or env_str("DEFAULT_FROM_EMAIL", "").strip()
+    or EMAIL_HOST_USER.strip()
+)
 # Optional sender display name; defaults to institute name when empty.
 EMAIL_FROM_NAME = env_str("EMAIL_FROM_NAME", "")
 #

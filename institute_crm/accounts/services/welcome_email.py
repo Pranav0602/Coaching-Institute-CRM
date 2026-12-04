@@ -374,9 +374,9 @@ def send_admission_welcome(
         return WelcomeEmailStatus(
             status=STATUS_NOT_CONFIGURED, provider=cfg.provider,
             reason=(
-                "GMAIL_FROM_EMAIL is not set to a valid sender address. Set the sender "
-                "address (DEFAULT_FROM_EMAIL) to the Gmail account address or a "
-                "configured alias."
+                "No valid sender address is configured. Set GMAIL_FROM_EMAIL (or "
+                "DEFAULT_FROM_EMAIL) to the Gmail account address or a configured "
+                "alias; otherwise GMAIL_USERNAME must contain a valid Gmail address."
             ),
             follow_up=_RECOVERY_GUIDANCE, test_mode=cfg.test_mode,
         )
