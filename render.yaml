@@ -87,6 +87,8 @@ services:
         value: smtp.gmail.com
       - key: EMAIL_PORT
         value: "587"
+      - key: EMAIL_TIMEOUT
+        value: "10"
       - key: EMAIL_USE_TLS
         value: "true"
       - key: GMAIL_USERNAME

@@ -554,6 +554,9 @@ EMAIL_BACKEND = env_str("EMAIL_BACKEND", "django.core.mail.backends.smtp.EmailBa
 EMAIL_HOST = env_str("EMAIL_HOST", "smtp.gmail.com")
 EMAIL_PORT = env_int("EMAIL_PORT", 587)
 EMAIL_USE_TLS = env_bool("EMAIL_USE_TLS", default=True)
+# Seconds to wait on the SMTP socket before giving up; email errors never block
+# admission, but this keeps the HTTP response inside the frontend timeout.
+EMAIL_TIMEOUT = env_int("EMAIL_TIMEOUT", 10)
 # SECRET: Gmail account username (the Gmail address); read ONLY from the backend
 # environment; never commit, log, or expose. (Alias env name: EMAIL_HOST_USER.)
 EMAIL_HOST_USER = env_str("GMAIL_USERNAME", env_str("EMAIL_HOST_USER", ""))
