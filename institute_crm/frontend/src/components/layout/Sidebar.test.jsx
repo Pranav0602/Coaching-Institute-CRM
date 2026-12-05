@@ -33,6 +33,7 @@ describe('Sidebar navigation', () => {
     renderSidebar();
     expect(linkFor('Students Directory')).toBe('/students');
     expect(linkFor('Staff Members')).toBe('/teachers');
+    expect(linkFor('Batches Progress')).toBe('/batches');
     // mixed user list is no longer the SuperAdmin directory entry point
     expect(screen.queryByText('User Access & Roles')).toBeNull();
   });
@@ -60,5 +61,6 @@ describe('Sidebar navigation', () => {
     renderSidebar();
     expect(screen.getByRole('link', { name: 'Teachers & Staff' }).getAttribute('href')).toBe('/teachers');
     expect(screen.getByRole('link', { name: 'Students & Batches' }).getAttribute('href')).toBe('/students');
+    expect(screen.getByRole('link', { name: 'Batches Progress' }).getAttribute('href')).toBe('/batches');
   });
 });

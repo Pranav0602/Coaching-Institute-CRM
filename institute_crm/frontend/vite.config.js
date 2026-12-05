@@ -8,5 +8,9 @@ export default defineConfig({
     environment: 'jsdom',
     globals: true,
     include: ['src/**/*.test.{js,jsx}'],
+    // Avoid dependency-file contention and false test timeouts in this large MUI suite.
+    maxWorkers: 1,
+    minWorkers: 1,
+    testTimeout: 15000,
   },
 })

@@ -64,6 +64,14 @@ api.interceptors.response.use(
         // keep user for debug but mark session expired
       }
     }
+    if (['ECONNABORTED', 'ETIMEDOUT'].includes(error.code)) {
+      return Promise.reject({
+        detail: 'The request timed out. The action may still have completed. Check the student list before trying again.',
+        errors: { detail: ['Request timed out; verify the result before retrying.'] },
+        status_code: 0,
+        code: 'request_timeout',
+      });
+    }
     // network error (API not running)
     if (!error.response) {
       return Promise.reject({
