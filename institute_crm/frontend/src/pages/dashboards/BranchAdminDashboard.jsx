@@ -1,16 +1,25 @@
 import React, { useState, useEffect } from 'react';
 import { 
   Grid, Card, CardContent, Typography, Box, Chip, Table, TableBody, 
-  TableCell, TableHead, TableRow, Button, Stack, Paper
+  TableCell, TableHead, TableRow, Button, Stack
 } from '@mui/material';
-import { School, People, EventNote, AttachMoney, Refresh, HowToReg } from '@mui/icons-material';
+import { Refresh, HowToReg } from '@mui/icons-material';
 import api, { unwrapList } from '../../services/api';
 import { Alert } from '@mui/material';
 import { Link } from 'react-router-dom';
+import { useAuth } from '../../context/AuthContext';
+
+const money = (value) => `₹${Number(value || 0).toLocaleString('en-IN')}`;
+const DAY_KEYS = ['SUNDAY', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY'];
 
 export const BranchAdminDashboard = () => {
+  const { user } = useAuth() || {};
   const [students, setStudents] = useState([]);
   const [admissions, setAdmissions] = useState([]);
+  const [batches, setBatches] = useState([]);
+  const [teachers, setTeachers] = useState([]);
+  const [payments, setPayments] = useState([]);
+  const [timetables, setTimetables] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -22,9 +31,13 @@ export const BranchAdminDashboard = () => {
     setLoading(true);
     setError(null);
     try {
-      const [stdRes, admRes] = await Promise.all([
+      const [stdRes, admRes, batchRes, teacherRes, paymentRes, timetableRes] = await Promise.all([
         api.get('/profiles/students/').catch(() => ({ data: [] })),
         api.get('/crm/admissions/').catch(() => ({ data: [] })),
+        api.get('/academics/batches/').catch(() => ({ data: [] })),
+        api.get('/accounts/users/', { params: { role: 'TEACHER', is_active: true } }).catch(() => ({ data: [] })),
+        api.get('/finance/payments/').catch(() => ({ data: [] })),
+        api.get('/academics/timetables/').catch(() => ({ data: [] })),
       ]);
 
       const stdList = unwrapList(stdRes);
@@ -42,6 +55,10 @@ export const BranchAdminDashboard = () => {
       } else {
         setAdmissions([]);
       }
+      setBatches(unwrapList(batchRes));
+      setTeachers(unwrapList(teacherRes));
+      setPayments(unwrapList(paymentRes));
+      setTimetables(unwrapList(timetableRes));
       // if both empty and API succeeded, it's honest empty state, not error
       if (stdList.length === 0 && admList.length === 0) {
         // check if API was unreachable - unwrapList returns [] for network error fallback too
@@ -52,17 +69,26 @@ export const BranchAdminDashboard = () => {
       setError(err?.detail || 'Could not load branch data. Please make sure the API is running.');
       setStudents([]);
       setAdmissions([]);
+      setBatches([]); setTeachers([]); setPayments([]); setTimetables([]);
     } finally {
       setLoading(false);
     }
   };
+
+  const todayKey = DAY_KEYS[new Date().getDay()];
+  const todaysClasses = timetables.filter((row) => String(row.day_of_week || '').toUpperCase() === todayKey);
+  const currentMonth = new Date().toISOString().slice(0, 7);
+  const monthlyCollection = payments
+    .filter((payment) => String(payment.payment_date || payment.created_at || '').slice(0, 7) === currentMonth)
+    .reduce((sum, payment) => sum + Number(payment.amount || payment.payment?.amount || 0), 0);
+  const branchName = user?.branch_name || user?.branch_code || 'Assigned branch';
 
   return (
     <Box>
       <Box sx={{ mb: 3, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <Box>
           <Typography variant="h4" sx={{ fontWeight: 800 }}>Branch Admin Operational Dashboard</Typography>
-          <Typography color="text.secondary">Main Campus - Downtown (Branch Operations)</Typography>
+          <Typography color="text.secondary">{branchName} (Branch Operations)</Typography>
         </Box>
         <Button variant="outlined" startIcon={<Refresh />} onClick={fetchBranchData} disabled={loading}>
           Refresh Branch Data
@@ -84,8 +110,8 @@ export const BranchAdminDashboard = () => {
           <Card>
             <CardContent>
               <Typography color="text.secondary" variant="body2" sx={{ fontWeight: 600 }}>Active Batches</Typography>
-              <Typography variant="h4" sx={{ fontWeight: 800 }}>14</Typography>
-              <Typography variant="caption" color="text.secondary">Morning & Evening</Typography>
+              <Typography variant="h4" sx={{ fontWeight: 800 }}>{loading ? '—' : batches.filter((batch) => !batch.is_deleted).length}</Typography>
+              <Typography variant="caption" color="text.secondary">{batches.length ? 'Currently available cohorts' : 'No active batches'}</Typography>
             </CardContent>
           </Card>
         </Grid>
@@ -93,8 +119,8 @@ export const BranchAdminDashboard = () => {
           <Card>
             <CardContent>
               <Typography color="text.secondary" variant="body2" sx={{ fontWeight: 600 }}>Branch Teachers</Typography>
-              <Typography variant="h4" sx={{ fontWeight: 800 }}>22</Typography>
-              <Typography variant="caption" color="text.secondary">All Subjects</Typography>
+              <Typography variant="h4" sx={{ fontWeight: 800 }}>{loading ? '—' : teachers.length}</Typography>
+              <Typography variant="caption" color="text.secondary">{teachers.length ? 'Active teaching staff' : 'No teachers recorded'}</Typography>
             </CardContent>
           </Card>
         </Grid>
@@ -102,8 +128,8 @@ export const BranchAdminDashboard = () => {
           <Card>
             <CardContent>
               <Typography color="text.secondary" variant="body2" sx={{ fontWeight: 600 }}>Monthly Collection</Typography>
-              <Typography variant="h4" sx={{ fontWeight: 800 }}>₹8,40,000</Typography>
-              <Typography variant="caption" color="success.main">+12% target met</Typography>
+              <Typography variant="h4" sx={{ fontWeight: 800 }}>{money(monthlyCollection)}</Typography>
+              <Typography variant="caption" color="text.secondary">{payments.length ? 'Recorded payments this month' : 'No payments recorded'}</Typography>
             </CardContent>
           </Card>
         </Grid>
@@ -134,11 +160,11 @@ export const BranchAdminDashboard = () => {
               <TableRow key={s.id}>
                 <TableCell sx={{ fontWeight: 600 }}>{s.reg_no ?? s.enrollment_number}</TableCell>
                 <TableCell>
-                  {s.user_detail ? `${s.user_detail.first_name} ${s.user_detail.last_name}`.trim() || s.user_detail.username : 'Student'}
+                  {s.user_detail ? `${s.user_detail.first_name} ${s.user_detail.last_name}`.trim() || s.user_detail.username : 'Unnamed student'}
                 </TableCell>
-                <TableCell>{s.user_detail?.email || 'N/A'}</TableCell>
-                <TableCell><Chip label={s.batch_name || 'Assigned Batch'} size="small" color="primary" variant="outlined" /></TableCell>
-                <TableCell><Chip label="Active Student" color="success" size="small" /></TableCell>
+                <TableCell>{s.user_detail?.email || '—'}</TableCell>
+                <TableCell><Chip label={s.batch_name || 'No batch assigned'} size="small" color="primary" variant="outlined" /></TableCell>
+                <TableCell><Chip label={s.user_detail?.is_active === false ? 'Inactive' : s.user_detail?.is_active === true ? 'Active' : 'Status not recorded'} color={s.user_detail?.is_active === false ? 'default' : s.user_detail?.is_active === true ? 'success' : 'default'} size="small" /></TableCell>
               </TableRow>
             ))}
           </TableBody>
@@ -174,30 +200,18 @@ export const BranchAdminDashboard = () => {
             </TableRow>
           </TableHead>
           <TableBody>
-            <TableRow>
-              <TableCell>09:00 AM - 10:30 AM</TableCell>
-              <TableCell>BATCH-DEL-A1</TableCell>
-              <TableCell>Frontend Web Engineering</TableCell>
-              <TableCell>Dr. Alok Gupta</TableCell>
-              <TableCell>Lab 201</TableCell>
-              <TableCell><Chip label="Completed" color="success" size="small" /></TableCell>
-            </TableRow>
-            <TableRow>
-              <TableCell>11:00 AM - 12:30 PM</TableCell>
-              <TableCell>BATCH-DEL-B2</TableCell>
-              <TableCell>Database Systems & SQL</TableCell>
-              <TableCell>Prof. S. N. Sharma</TableCell>
-              <TableCell>Lab 102</TableCell>
-              <TableCell><Chip label="In Progress" color="warning" size="small" /></TableCell>
-            </TableRow>
-            <TableRow>
-              <TableCell>02:00 PM - 03:30 PM</TableCell>
-              <TableCell>CS-CLOUD-01</TableCell>
-              <TableCell>Cloud Computing & DevOps</TableCell>
-              <TableCell>Prof. Meenakshi Sundaram</TableCell>
-              <TableCell>Lab 305</TableCell>
-              <TableCell><Chip label="Scheduled" color="info" size="small" /></TableCell>
-            </TableRow>
+            {todaysClasses.length === 0 ? (
+              <TableRow><TableCell colSpan={6} align="center">No classes scheduled for today.</TableCell></TableRow>
+            ) : todaysClasses.map((row) => (
+              <TableRow key={row.id}>
+                <TableCell>{[row.start_time, row.end_time].filter(Boolean).join(' - ') || '—'}</TableCell>
+                <TableCell>{row.batch_name || row.batch?.name || 'No batch assigned'}</TableCell>
+                <TableCell>{row.subject_title || row.subject?.title || 'No subject recorded'}</TableCell>
+                <TableCell>{row.teacher_name || row.teacher?.full_name || row.teacher?.username || 'No teacher recorded'}</TableCell>
+                <TableCell>{row.room_number || row.room || 'No room recorded'}</TableCell>
+                <TableCell>{row.lecture_status || row.status || 'No status recorded'}</TableCell>
+              </TableRow>
+            ))}
           </TableBody>
         </Table>
       </Card>

@@ -102,3 +102,75 @@ describe('AddStudentModal duration + down payment', () => {
     expect(apiMock.post).not.toHaveBeenCalled();
   });
 });
+
+describe('AddStudentModal username options', () => {
+  beforeEach(() => { apiMock.post.mockClear(); apiMock.get.mockClear(); apiMock.post.mockResolvedValue({ data: {} }); });
+
+  const renderModal = () => render(
+    <AddStudentModal open onClose={() => {}} onCreated={() => {}} branches={[{ id: 'b1', name: 'A', code: 'A' }]} courses={[]} batches={[]} defaultBranchId="b1" />,
+  );
+
+  it('default mode shows live read-only studentname@Regno preview and omits custom username', async () => {
+    renderModal();
+    expect(screen.getByLabelText(/Use default username \(studentname@Regno\)/i)).toBeTruthy();
+    expect(screen.getByLabelText(/Set custom username/i)).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText(/First Name/i), { target: { value: 'Asha Kumar' } });
+    fireEvent.change(screen.getByLabelText(/REG NO/i), { target: { value: 'ENR/BR/2026/XXXXX' } });
+    const preview = screen.getByLabelText(/Default username preview/i);
+    expect(preview.value).toBe('Asha_Kumar@ENR_BR_2026_XXXXX');
+    expect(preview.readOnly).toBe(true);
+
+    fireEvent.change(screen.getByLabelText(/Email/i), { target: { value: 'a@x.com' } });
+    fireEvent.click(screen.getByRole('button', { name: /Create Student/i }));
+    await waitFor(() => expect(apiMock.post).toHaveBeenCalled());
+    const payload = apiMock.post.mock.calls[0][1];
+    expect(payload.username_mode).toBe('default');
+    expect(payload.username).toBeUndefined();
+  });
+
+  it('clearly indicates when Reg No is auto-generated', () => {
+    renderModal();
+    expect(screen.getByText(/Reg No will be auto-generated; preview shows studentname@Regno/i)).toBeTruthy();
+    expect(screen.getByLabelText(/Default username preview/i).value).toBe('studentname@Regno');
+  });
+
+  it('custom mode requires a non-empty valid username and submits it', async () => {
+    renderModal();
+    fireEvent.change(screen.getByLabelText(/First Name/i), { target: { value: 'Asha' } });
+    fireEvent.change(screen.getByLabelText(/Email/i), { target: { value: 'a@x.com' } });
+    fireEvent.click(screen.getByLabelText(/Set custom username/i));
+
+    fireEvent.click(screen.getByRole('button', { name: /Create Student/i }));
+    expect(await screen.findByText(/Enter a username/i)).toBeTruthy();
+    expect(apiMock.post).not.toHaveBeenCalled();
+
+    const custom = screen.getByRole('textbox', { name: /Custom Username/i });
+    fireEvent.change(custom, { target: { value: 'bad name' } });
+    fireEvent.click(screen.getByRole('button', { name: /Create Student/i }));
+    expect(await screen.findByText(/Use letters, numbers, and @ . \+ - _ only; no spaces/i)).toBeTruthy();
+    expect(apiMock.post).not.toHaveBeenCalled();
+
+    fireEvent.change(custom, { target: { value: 'studentname@Regno' } });
+    fireEvent.click(screen.getByRole('button', { name: /Create Student/i }));
+    await waitFor(() => expect(apiMock.post).toHaveBeenCalled());
+    const payload = apiMock.post.mock.calls[0][1];
+    expect(payload.username_mode).toBe('custom');
+    expect(payload.username).toBe('studentname@Regno');
+  });
+
+  it('surfaces username conflict errors clearly', async () => {
+    apiMock.post.mockRejectedValueOnce({
+      code: 'username_taken',
+      message: 'The username is already taken.',
+      errors: { username: ['This username is already taken.'] },
+    });
+    renderModal();
+    fireEvent.change(screen.getByLabelText(/First Name/i), { target: { value: 'Asha' } });
+    fireEvent.change(screen.getByLabelText(/Email/i), { target: { value: 'a@x.com' } });
+    fireEvent.click(screen.getByLabelText(/Set custom username/i));
+    fireEvent.change(screen.getByRole('textbox', { name: /Custom Username/i }), { target: { value: 'studentname@Regno' } });
+    fireEvent.click(screen.getByRole('button', { name: /Create Student/i }));
+    expect(await screen.findByText(/This username is already taken/i)).toBeTruthy();
+  });
+});

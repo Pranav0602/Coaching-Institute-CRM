@@ -286,7 +286,10 @@ class AdmissionWelcomeIntegrationTests(TransactionTestCase):
 
             def send_and_check(message):
                 # called on_commit: user row is durable
-                self.assertTrue(User.objects.filter(username="asha").exists())
+                match = re.search(r"Username: (.+)", message.text)
+                username = match.group(1).strip() if match else ""
+                self.assertIn("@", username)
+                self.assertTrue(User.objects.filter(username=username).exists())
                 return original_send(message)
 
             provider.send = send_and_check
@@ -297,7 +300,9 @@ class AdmissionWelcomeIntegrationTests(TransactionTestCase):
         msg = seen[0]
         self.assertEqual(msg.subject, WELCOME_EMAIL_SUBJECT)
         self.assertIn("Registration ID: ENR-1", msg.text)
-        self.assertIn("Username: asha", msg.text)
+        created_username = res.data["user"]["username"]
+        self.assertIn("@", created_username)
+        self.assertIn(f"Username: {created_username}", msg.text)
         self.assertIn("Password: ", msg.text)
         self.assertIn("Login Link: http://localhost:5173", msg.text)
         self.assertTrue(msg.html and "<html" in msg.html)
@@ -327,7 +332,7 @@ class AdmissionWelcomeIntegrationTests(TransactionTestCase):
             )
         self.assertGreaterEqual(res.status_code, 400)
         self.assertEqual(provider.calls, 0)
-        self.assertFalse(User.objects.filter(username="asha").exists())
+        self.assertFalse(User.objects.filter(email__iexact="asha@x.com").exists())
 
     def test_email_error_does_not_roll_back_committed_admission(self):
         provider = FakeProvider(raise_exc=RuntimeError("smtp down key=re_supersecretKEY123456"))
@@ -336,7 +341,7 @@ class AdmissionWelcomeIntegrationTests(TransactionTestCase):
             res = self.client.post(CREATE_URL, self._payload(), format="json")
         self.assertEqual(res.status_code, 201, res.data)
         # admission persisted
-        self.assertTrue(User.objects.filter(username="asha", email="asha@x.com").exists())
+        self.assertTrue(User.objects.filter(username=res.data["user"]["username"], email="asha@x.com").exists())
         # truthful failed status, no rollback, no secret leak
         self.assertEqual(res.data["welcome_email"]["status"], STATUS_FAILED)
         self.assertFalse(res.data["welcome_email"]["sent"])
@@ -372,7 +377,7 @@ class AdmissionWelcomeIntegrationTests(TransactionTestCase):
         self.assertNotIn("temporary_password", data)
         self.assertNotIn("password", data["user"])  # write-only
         self.assertNotIn("password", data["student_profile"])
-        user = User.objects.get(username="asha")
+        user = User.objects.get(username=data["user"]["username"])
         self.assertTrue(user.must_change_password)
         # a strong password was set server-side (not the removed predictable preset)
         self.assertFalse(user.check_password("Welcome@123"))

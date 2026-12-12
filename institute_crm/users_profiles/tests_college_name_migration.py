@@ -8,6 +8,13 @@ from accounts.models import Role, User
 
 class CollegeNameMigrationTests(TransactionTestCase):
     def test_existing_records_blank_and_unchanged(self):
+        def restore_migrations():
+            restore_executor = MigrationExecutor(connection)
+            restore_executor.loader.build_graph()
+            restore_executor.migrate(restore_executor.loader.graph.leaf_nodes())
+
+        self.addCleanup(restore_migrations)
+
         executor = MigrationExecutor(connection)
         executor.loader.build_graph()
         # rewind to before college_name

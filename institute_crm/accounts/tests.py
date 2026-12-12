@@ -62,7 +62,7 @@ class CRMSystemTestCase(TestCase):
             created_by_user=self.admin_user
         )
         self.assertIn('student_user_id', res)
-        self.assertEqual(res['username'].startswith('std_john'), True)
+        self.assertEqual(res['username'].startswith('John_Doe@'), True)
 
         # Verify Lead stage updated to Admitted
         lead.refresh_from_db()

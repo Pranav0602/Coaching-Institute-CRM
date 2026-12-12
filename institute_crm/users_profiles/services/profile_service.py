@@ -5,6 +5,7 @@ Encapsulates business logic for Student, Teacher, and Parent profiles.
 from __future__ import annotations
 
 import logging
+from decimal import Decimal, InvalidOperation
 from typing import Any
 from django.db import transaction
 from django.db.models import Q, QuerySet
@@ -292,6 +293,7 @@ class ProfileService:
             assert_same_branch(actor, profile.user.branch_id or (profile.batch.branch_id if profile.batch_id else None))
 
         payload = {k: v for k, v in data.items() if k in ProfileService.EDITABLE_PROFILE_FIELDS}
+        old_agreed_fee = profile.agreed_fee
         # `batch` is applied separately with server validation (assign_batch).
 
         # Validation reusing existing domain rules.
@@ -334,6 +336,20 @@ class ProfileService:
         for field, value in payload.items():
             setattr(profile, field, value)
         profile.save()
+
+        agreed_fee_changed = False
+        if 'agreed_fee' in payload and payload['agreed_fee'] is not None:
+            try:
+                agreed_fee_changed = Decimal(str(payload['agreed_fee'])) != Decimal(str(old_agreed_fee))
+            except (InvalidOperation, ValueError, TypeError):
+                agreed_fee_changed = True
+        if agreed_fee_changed:
+            from finance.services.finance_service import FinanceService
+
+            FinanceService.sync_fee_plan_to_agreed_fee(
+                student_user=profile.user,
+                agreed_fee=profile.agreed_fee,
+            )
 
         if changes:
             audit.record_audit(

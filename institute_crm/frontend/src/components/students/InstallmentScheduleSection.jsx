@@ -3,7 +3,7 @@ import {
   Alert, Box, Button, Chip, CircularProgress, Grid, MenuItem, Paper, Stack, Table, TableBody,
   TableCell, TableContainer, TableHead, TableRow, TextField, Typography,
 } from '@mui/material';
-import { Edit } from '@mui/icons-material';
+import Edit from '@mui/icons-material/Edit';
 import api from '../../services/api';
 import {
   INSTALLMENT_DURATIONS, buildSchedulePreview, remainingFee, numInstallmentsForDuration, todayStr,

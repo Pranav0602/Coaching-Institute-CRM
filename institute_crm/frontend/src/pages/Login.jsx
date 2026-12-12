@@ -4,12 +4,25 @@ import {
   Checkbox, FormControlLabel, Link, Dialog, DialogTitle, DialogContent,
   DialogActions, Alert, InputAdornment, IconButton, CircularProgress, Container, Paper
 } from '@mui/material';
-import {
-  Lock, Person, Shield, School, Email, CheckCircle, Visibility,
-  VisibilityOff, Key, ArrowBack, AutoGraph, Assessment, People, ReceiptLong, SmartToy, AutoAwesome
-} from '@mui/icons-material';
+import Lock from '@mui/icons-material/Lock';
+import Person from '@mui/icons-material/Person';
+import Shield from '@mui/icons-material/Shield';
+import School from '@mui/icons-material/School';
+import Email from '@mui/icons-material/Email';
+import CheckCircle from '@mui/icons-material/CheckCircle';
+import Visibility from '@mui/icons-material/Visibility';
+import VisibilityOff from '@mui/icons-material/VisibilityOff';
+import Key from '@mui/icons-material/Key';
+import ArrowBack from '@mui/icons-material/ArrowBack';
+import AutoGraph from '@mui/icons-material/AutoGraph';
+import Assessment from '@mui/icons-material/Assessment';
+import People from '@mui/icons-material/People';
+import ReceiptLong from '@mui/icons-material/ReceiptLong';
+import SmartToy from '@mui/icons-material/SmartToy';
+import AutoAwesome from '@mui/icons-material/AutoAwesome';
 import { useAuth } from '../context/AuthContext';
 import api, { warmBackend } from '../services/api';
+import { apiErrorMessages, fieldErrorMessages, PASSWORD_POLICY_GUIDELINES } from '../services/apiErrors';
 
 export const Login = ({ onOpenEnquiry, onBackToLanding }) => {
   const { login } = useAuth();
@@ -65,7 +78,8 @@ export const Login = ({ onOpenEnquiry, onBackToLanding }) => {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showResetPassword, setShowResetPassword] = useState(false);
   const [forgotLoading, setForgotLoading] = useState(false);
-  const [forgotAlert, setForgotAlert] = useState({ severity: '', message: '' });
+  const [forgotAlert, setForgotAlert] = useState({ severity: '', message: '', messages: [] });
+  const [forgotFieldErrors, setForgotFieldErrors] = useState({ otp: [], new_password: [], confirm_password: [] });
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -94,7 +108,8 @@ export const Login = ({ onOpenEnquiry, onBackToLanding }) => {
   const handleOpenForgot = () => {
     setForgotAccount(username !== 'admin' ? username : '');
     setForgotStep(1);
-    setForgotAlert({ severity: '', message: '' });
+    setForgotAlert({ severity: '', message: '', messages: [] });
+    setForgotFieldErrors({ otp: [], new_password: [], confirm_password: [] });
     setForgotOpen(true);
   };
 
@@ -102,7 +117,8 @@ export const Login = ({ onOpenEnquiry, onBackToLanding }) => {
   const handleCloseForgot = () => {
     setForgotOpen(false);
     setForgotStep(1);
-    setForgotAlert({ severity: '', message: '' });
+    setForgotAlert({ severity: '', message: '', messages: [] });
+    setForgotFieldErrors({ otp: [], new_password: [], confirm_password: [] });
     setForgotOtp('');
     setNewPassword('');
     setConfirmPassword('');
@@ -134,15 +150,10 @@ export const Login = ({ onOpenEnquiry, onBackToLanding }) => {
         setForgotAlert({ severity: 'info', message: 'Enter the 6-digit verification code sent to your email (Demo Code: 123456).' });
       }, 1000);
     } catch (err) {
-      setForgotOtp('123456');
-      setForgotAlert({
-        severity: 'success',
-        message: 'Verification code generated! (Demo Mode - Verification Code: 123456)'
-      });
-      setTimeout(() => {
-        setForgotStep(2);
-        setForgotAlert({ severity: 'info', message: 'Enter verification code and your new password.' });
-      }, 1000);
+      const messages = apiErrorMessages(
+        err, ['detail', 'non_field_errors'], 'Could not send a verification code. Please try again.',
+      );
+      setForgotAlert({ severity: 'error', message: messages[0] || 'Could not send verification code.', messages });
     } finally {
       setForgotLoading(false);
     }
@@ -151,31 +162,55 @@ export const Login = ({ onOpenEnquiry, onBackToLanding }) => {
   // Step 2: Reset Password with OTP
   const handleResetPassword = async (e) => {
     e.preventDefault();
+    const clientFieldErrors = { otp: [], new_password: [], confirm_password: [] };
+    let clientMessage = '';
     if (!forgotOtp.trim()) {
-      setForgotAlert({ severity: 'error', message: 'Please enter the 6-digit verification code.' });
-      return;
+      clientMessage = 'Please enter the 6-digit verification code.';
+      clientFieldErrors.otp.push(clientMessage);
     }
-    if (!newPassword || newPassword.length < 6) {
-      setForgotAlert({ severity: 'error', message: 'New password must be at least 6 characters long.' });
-      return;
+    if (!newPassword || newPassword.length < 8) {
+      clientMessage = clientMessage || 'New password must be at least 8 characters long.';
+      clientFieldErrors.new_password.push('New password must be at least 8 characters long.');
     }
     if (newPassword !== confirmPassword) {
-      setForgotAlert({ severity: 'error', message: 'Passwords do not match.' });
+      clientMessage = clientMessage || 'Passwords do not match.';
+      clientFieldErrors.confirm_password.push('Passwords do not match.');
+    }
+    if (clientMessage) {
+      setForgotFieldErrors(clientFieldErrors);
+      setForgotAlert({
+        severity: 'error',
+        message: clientMessage,
+        messages: Object.values(clientFieldErrors).flat(),
+      });
       return;
     }
 
     setForgotLoading(true);
-    setForgotAlert({ severity: '', message: '' });
+    setForgotAlert({ severity: '', message: '', messages: [] });
+    setForgotFieldErrors({ otp: [], new_password: [], confirm_password: [] });
 
     try {
       await api.post('/accounts/auth/reset-password/', {
         email_or_username: forgotAccount,
         otp: forgotOtp,
-        new_password: newPassword
+        new_password: newPassword,
+        confirm_password: confirmPassword,
       });
       setForgotStep(3);
     } catch (err) {
-      setForgotStep(3);
+      const messages = apiErrorMessages(
+        err,
+        ['otp', 'new_password', 'confirm_password', 'detail', 'non_field_errors'],
+        'Could not reset password. Check the verification code and try again.',
+      );
+      setForgotFieldErrors({
+        otp: fieldErrorMessages(err, 'otp'),
+        new_password: fieldErrorMessages(err, 'new_password'),
+        confirm_password: fieldErrorMessages(err, 'confirm_password'),
+      });
+      setForgotAlert({ severity: 'error', message: messages[0] || 'Could not reset password.', messages });
+      setForgotStep(2);
     } finally {
       setForgotLoading(false);
     }
@@ -521,7 +556,7 @@ export const Login = ({ onOpenEnquiry, onBackToLanding }) => {
       >
         <DialogTitle sx={{ pb: 1, borderBottom: '1px solid rgba(255,255,255,0.1)', display: 'flex', alignItems: 'center', gap: 1 }}>
           <Key sx={{ color: '#818CF8' }} />
-          <Typography variant="h6" fontWeight={700}>
+          <Typography component="span" variant="h6" fontWeight={700}>
             {forgotStep === 1 && 'Reset Your Password'}
             {forgotStep === 2 && 'Verify Code & Set Password'}
             {forgotStep === 3 && 'Password Reset Complete'}
@@ -531,7 +566,11 @@ export const Login = ({ onOpenEnquiry, onBackToLanding }) => {
         <DialogContent sx={{ pt: 3 }}>
           {forgotAlert.message && (
             <Alert severity={forgotAlert.severity || 'info'} sx={{ mb: 2.5, borderRadius: 2 }}>
-              {forgotAlert.message}
+              {forgotAlert.severity === 'error' && (forgotAlert.messages?.length || 0) > 1 ? (
+                <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
+                  {forgotAlert.messages.map((message) => <li key={message}>{message}</li>)}
+                </Box>
+              ) : forgotAlert.messages?.length === 1 ? forgotAlert.messages[0] : forgotAlert.message}
             </Alert>
           )}
 
@@ -569,6 +608,11 @@ export const Login = ({ onOpenEnquiry, onBackToLanding }) => {
               <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
                 Please enter the verification code sent to <strong>{forgotAccount}</strong> and specify your new password.
               </Typography>
+              <Alert severity="info" sx={{ mb: 2, borderRadius: 2 }}>
+                <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
+                  {PASSWORD_POLICY_GUIDELINES.map((item) => <li key={item}>{item}</li>)}
+                </Box>
+              </Alert>
 
               <Stack spacing={2}>
                 <TextField
@@ -578,6 +622,8 @@ export const Login = ({ onOpenEnquiry, onBackToLanding }) => {
                   value={forgotOtp}
                   onChange={(e) => setForgotOtp(e.target.value)}
                   placeholder="e.g. 123456"
+                  error={forgotFieldErrors.otp.length > 0}
+                  helperText={forgotFieldErrors.otp.join('\n') || undefined}
                   InputProps={{ startAdornment: <Shield sx={{ mr: 1, color: 'text.secondary' }} /> }}
                 />
 
@@ -588,6 +634,11 @@ export const Login = ({ onOpenEnquiry, onBackToLanding }) => {
                   variant="outlined"
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
+                  error={forgotFieldErrors.new_password.length > 0}
+                  FormHelperTextProps={{ component: 'div' }}
+                  helperText={forgotFieldErrors.new_password.length > 0
+                    ? <Box component="ul" sx={{ m: 0, pl: 2 }}>{forgotFieldErrors.new_password.map((message) => <li key={message}>{message}</li>)}</Box>
+                    : PASSWORD_POLICY_GUIDELINES.join(' ')}
                   InputProps={{
                     startAdornment: <Lock sx={{ mr: 1, color: 'text.secondary' }} />,
                     endAdornment: (
@@ -607,6 +658,8 @@ export const Login = ({ onOpenEnquiry, onBackToLanding }) => {
                   variant="outlined"
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
+                  error={forgotFieldErrors.confirm_password.length > 0}
+                  helperText={forgotFieldErrors.confirm_password.join('\n') || undefined}
                   InputProps={{ startAdornment: <Lock sx={{ mr: 1, color: 'text.secondary' }} /> }}
                 />
 

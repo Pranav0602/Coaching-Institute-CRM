@@ -3,7 +3,11 @@ import {
   Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions,
   DialogContent, DialogTitle, Divider, Grid, MenuItem, Stack, TextField, Typography,
 } from '@mui/material';
-import { Edit, Print, Save, Close, GroupAdd } from '@mui/icons-material';
+import Edit from '@mui/icons-material/Edit';
+import Print from '@mui/icons-material/Print';
+import Save from '@mui/icons-material/Save';
+import Close from '@mui/icons-material/Close';
+import GroupAdd from '@mui/icons-material/GroupAdd';
 import api from '../../services/api';
 import { useAuth, ROLES } from '../../context/AuthContext';
 import { InstallmentScheduleSection } from './InstallmentScheduleSection';
@@ -30,7 +34,7 @@ const InfoRow = ({ label, value }) => (
     <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.4 }}>
       {label}
     </Typography>
-    <Typography variant="body2" sx={{ fontWeight: 500 }}>{value || '—'}</Typography>
+    <Typography variant="body2" sx={{ fontWeight: 500 }}>{value === null || value === undefined || value === '' ? '—' : value}</Typography>
   </Grid>
 );
 
@@ -86,7 +90,6 @@ export const StudentProfileDialog = ({ open, row, onClose, onUpdated, batches: b
   const [assignError, setAssignError] = useState(null);
 
   // Enrolment editing (profile-editing staff); updated profile returned by server
-  const [editedProfile, setEditedProfile] = useState(null);
   const [enrolEdit, setEnrolEdit] = useState(null);
 
   // Placement section
@@ -96,7 +99,7 @@ export const StudentProfileDialog = ({ open, row, onClose, onUpdated, batches: b
   const [placementNotice, setPlacementNotice] = useState(null);
 
   const user = row?.user || {};
-  const profile = { ...(row?.profile || {}), ...(editedProfile || {}) };
+  const profile = row?.profile || {};
   const profileKey = profile?.id || profile?.reg_no;
 
   useEffect(() => {
@@ -118,8 +121,6 @@ export const StudentProfileDialog = ({ open, row, onClose, onUpdated, batches: b
       .finally(() => { if (!cancelled) setLoadingAttendance(false); });
     return () => { cancelled = true; };
   }, [open, user?.id]);
-
-  useEffect(() => { setEditedProfile(null); }, [row?.profile?.id, row?.profile?.reg_no, open]);
 
   useEffect(() => {
     if (!open) return;
@@ -182,11 +183,15 @@ export const StudentProfileDialog = ({ open, row, onClose, onUpdated, batches: b
         ['agreed_fee'].forEach((k) => {
           profilePayload[k] = Number(profilePayload[k] || 0);
         });
-        await api.patch(`/profiles/students/${encodeURIComponent(profileKey)}/`, profilePayload);
+        const profileRes = await api.patch(`/profiles/students/${encodeURIComponent(profileKey)}/`, profilePayload);
+        const savedProfile = profileRes?.data ?? profileRes;
+        if (savedProfile?.agreed_fee !== undefined) {
+          setProfileForm((current) => ({ ...current, agreed_fee: savedProfile.agreed_fee }));
+        }
       }
       setEditing(false);
       setNotice('Student profile saved.');
-      onUpdated?.();
+      await onUpdated?.();
     } catch (err) {
       setError(errMsg(err, 'Could not save student profile.'));
     } finally {
@@ -610,7 +615,7 @@ export const StudentProfileDialog = ({ open, row, onClose, onUpdated, batches: b
         studentBranchId={studentBranchId}
         profileKey={profileKey}
         courses={courses}
-        onSaved={(updated) => { if (updated && updated.id) setEditedProfile(updated); onUpdated?.(); }}
+        onSaved={async () => { await onUpdated?.(); }}
       />
 
       {/* Assign / change batch dialog */}

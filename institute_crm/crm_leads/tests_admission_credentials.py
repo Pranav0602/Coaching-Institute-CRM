@@ -117,7 +117,7 @@ class AdmissionCredentialsTests(TransactionTestCase):
             res = self._convert()
 
         username = res["username"]
-        self.assertTrue(username.startswith("std_asha"), username)
+        self.assertTrue(username.startswith("Asha_Kumar@"), username)
         # generated username is unique + points at a real student account
         self.assertTrue(User.objects.filter(username=username).exists())
         self.assertEqual(User.objects.filter(username__iexact=username).count(), 1)
@@ -129,11 +129,49 @@ class AdmissionCredentialsTests(TransactionTestCase):
         self.assertTrue(User.objects.get(username=username).check_password(pw))
         self.assertTrue(res["must_change_password"])
 
+    def test_username_mode_default_and_custom(self):
+        provider = FakeProvider()
+        with patch("accounts.services.welcome_email.get_email_provider", return_value=provider):
+            default_res = self._convert(username_mode="default", username="")
+        self.assertRegex(
+            default_res["username"],
+            r"^Asha_Kumar@ENR_BR_\d{4}_[A-F0-9]{5}$",
+            default_res["username"],
+        )
+        self.assertNotIn("/", default_res["username"])
+
+        lead2 = Lead.objects.create(
+            name="Custom Student", email="custom@x.com", phone="9999999998",
+            branch=self.branch, course=self.course, stage=Lead.STAGE_NEW,
+        )
+        with patch("accounts.services.welcome_email.get_email_provider", return_value=FakeProvider()):
+            custom_res = self._convert(
+                lead_id=lead2.id, username_mode="custom", username="custom.student", password=STRONG_PW,
+            )
+        self.assertEqual(custom_res["username"], "custom.student")
+
+    def test_custom_username_mode_rejects_blank_invalid_and_duplicate(self):
+        for bad in ("", "   ", "bad name", "name/with/slash"):
+            lead = Lead.objects.create(
+                name="Invalid User", email=f"invalid-{len(bad)}@x.com", phone="1",
+                branch=self.branch, course=self.course, stage=Lead.STAGE_NEW,
+            )
+            with self.assertRaises(ValidationFailed, msg=bad):
+                self._convert(lead_id=lead.id, username_mode="custom", username=bad, password=STRONG_PW)
+
+        User.objects.create_user(username="taken.custom", email="taken-custom@x.com", password=STRONG_PW)
+        lead = Lead.objects.create(
+            name="Duplicate User", email="duplicate-custom@x.com", phone="1",
+            branch=self.branch, course=self.course, stage=Lead.STAGE_NEW,
+        )
+        with self.assertRaises(ConflictError):
+            self._convert(lead_id=lead.id, username_mode="custom", username="TAKEN.CUSTOM", password=STRONG_PW)
+
     def test_blank_username_and_password_generate(self):
         provider = FakeProvider()
         with patch("accounts.services.welcome_email.get_email_provider", return_value=provider):
             res = self._convert(username="   ", password="")
-        self.assertTrue(res["username"].startswith("std_asha"))
+        self.assertTrue(res["username"].startswith("Asha_Kumar@"))
         self.assertTrue(res["temporary_password"])
 
     def test_generated_username_is_unique_across_students(self):

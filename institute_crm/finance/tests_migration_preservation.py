@@ -18,6 +18,13 @@ class LegacyFeeAdjustmentMigrationTests(TransactionTestCase):
     """Run the actual finance.0003 + users_profiles.0010 migrations."""
 
     def test_data_preserved_and_columns_dropped(self):
+        def restore_migrations():
+            restore_executor = MigrationExecutor(connection)
+            restore_executor.loader.build_graph()
+            restore_executor.migrate(restore_executor.loader.graph.leaf_nodes())
+
+        self.addCleanup(restore_migrations)
+
         executor = MigrationExecutor(connection)
         executor.loader.build_graph()
 

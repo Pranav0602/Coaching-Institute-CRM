@@ -36,8 +36,8 @@ class LeadService:
         lead_id, course_id, batch_id, agreed_fee, created_by_user,
         installment_duration=None, down_payment=0, down_payment_mode='CASH',
         down_payment_reference=None, first_payment_date=None, num_installments=None,
-        installments=None, softwares=None, domains=None,
-        username=None, password=None,
+        installments=None, softwares=None,         domains=None,
+        username=None, password=None, username_mode=None,
     ):
         """
         Automated Lead Conversion Workflow:
@@ -53,8 +53,9 @@ class LeadService:
         -----------
         ``username``: optional. Staff may supply the student's initial username;
         it is stripped, validated against Django's username rules, and must be
-        unique (case-insensitive). When omitted/blank a unique
-        ``std_<name>_<rand>`` username is generated.
+        unique (case-insensitive). When omitted/blank (or ``username_mode`` is
+        ``default``) a unique ``studentname@Regno`` username is generated.
+        ``username_mode=custom`` requires a non-empty valid username.
 
         ``password``: optional. Staff may supply the student's initial password;
         it must satisfy the project's ``AUTH_PASSWORD_VALIDATORS``. When
@@ -122,6 +123,18 @@ class LeadService:
             last_name = " ".join(lead.name.split()[1:]) if len(lead.name.split()) > 1 else ""
 
             requested_username = (username or "").strip() if isinstance(username, str) else ""
+            mode = (username_mode or "").strip().lower() if isinstance(username_mode, str) else ""
+            if mode == "default":
+                requested_username = ""
+            elif mode == "custom" and not requested_username:
+                raise ValidationFailed(
+                    "A custom username is required.",
+                    field_errors={"username": ["Enter a username."]},
+                    code="username_required",
+                )
+
+            enrollment_no = f"ENR/{lead.branch.code}/{timezone.now().year}/{uuid.uuid4().hex[:5].upper()}"
+
             if requested_username:
                 _validate_username(requested_username)
                 if User.objects.filter(username__iexact=requested_username).exists():
@@ -132,7 +145,13 @@ class LeadService:
                     )
                 final_username = requested_username
             else:
-                final_username = _generate_unique_username(lead.name)
+                from accounts.services.user_service import _generate_student_username
+
+                final_username = _generate_student_username(
+                    first_name=first_name,
+                    last_name=last_name,
+                    reg_no=enrollment_no,
+                )
 
             # --- initial password (provide or generate; validated) ------------
             password_supplied = password is not None and password != ""
@@ -183,7 +202,6 @@ class LeadService:
             student_user.save(update_fields=['cognito_sub'])
 
             # 3. Create Student Profile (agreed/billed fee preserved on the profile)
-            enrollment_no = f"ENR/{lead.branch.code}/{timezone.now().year}/{uuid.uuid4().hex[:5].upper()}"
             agreed_fee_decimal = agreed_fee if isinstance(agreed_fee, Decimal) else Decimal(str(agreed_fee or 0))
             student_profile = StudentProfile.objects.create(
                 user=student_user,
@@ -394,14 +412,17 @@ def _validate_username(value: str) -> None:
         ) from exc
 
 
-def _generate_unique_username(name: str) -> str:
-    """Unique ``std_<name>_<rand>`` username; retried against the DB."""
-    clean_name = "".join(e for e in (name or "").lower() if e.isalnum())
-    base = f"std_{clean_name[:8]}" or "std_student"
-    while True:
-        candidate = f"{base}_{uuid.uuid4().hex[:4]}"
-        if not User.objects.filter(username__iexact=candidate).exists():
-            return candidate
+def _generate_unique_username(name: str, reg_no: str = "") -> str:
+    """Unique ``studentname@Regno`` username; retried against the DB."""
+    from accounts.services.user_service import _generate_student_username
+
+    parts = (name or "").split()
+    first_name = parts[0] if parts else ""
+    last_name = " ".join(parts[1:]) if len(parts) > 1 else ""
+    resolved_reg_no = reg_no or f"ENR-{uuid.uuid4().hex[:5].upper()}"
+    return _generate_student_username(
+        first_name=first_name, last_name=last_name, reg_no=resolved_reg_no,
+    )
 
 
 def _schedule_welcome_email(email_holder: dict, temp_password: str):
