@@ -5,7 +5,11 @@ import {
   Paper, Snackbar, Alert, Stack, Table, TableBody, TableCell, TableContainer,
   TableHead, TablePagination, TableRow, TextField, Tooltip, Typography,
 } from '@mui/material';
-import { Visibility, Refresh, PersonAdd, DeleteOutline, Block } from '@mui/icons-material';
+import Visibility from '@mui/icons-material/Visibility';
+import Refresh from '@mui/icons-material/Refresh';
+import PersonAdd from '@mui/icons-material/PersonAdd';
+import DeleteOutline from '@mui/icons-material/DeleteOutline';
+import Block from '@mui/icons-material/Block';
 import { useSearchParams } from 'react-router-dom';
 import { PageHeader, MetricCards } from './PageLayout';
 import { AddStudentModal } from '../components/students/AddStudentModal';
@@ -32,8 +36,18 @@ const extractError = (err, fallback) => {
   return err?.message || fallback;
 };
 
+const rowProfileKey = (row) => row?.profile_id || row?.profile?.reg_no || row?.reg_no || row?.id;
+
+const sameStudentRow = (a, b) => {
+  const aKeys = [a?.profile_id, a?.profile?.reg_no, a?.reg_no, a?.id, a?.profile?.id].filter(Boolean).map(String);
+  const bKeys = [b?.profile_id, b?.profile?.reg_no, b?.reg_no, b?.id, b?.profile?.id].filter(Boolean).map(String);
+  if (aKeys.some((key) => bKeys.includes(key))) return true;
+  return Boolean(a?.user?.id && b?.user?.id && String(a.user.id) === String(b.user.id));
+};
+
 // map a /profiles/students/ row (already includes user_detail + branch) to table row
 const mapProfileRow = (profile) => {
+  if (!profile || typeof profile !== 'object' || Array.isArray(profile)) return null;
   const user = profile.user_detail || {};
   const branchId = profile.branch || user.branch || '';
   return {
@@ -164,11 +178,11 @@ export const StudentsPage = () => {
   }, [selectedBranchesKey, isSuperAdmin, selectedBranchId]);
 
   // ---- single paginated endpoint, server-side filtering, requestSeq guard
-  const fetchData = useCallback(() => {
+  const fetchData = useCallback(async () => {
     if (isSuperAdmin && !selectedBranchId) {
       requestSeq.current += 1;
       setRows([]); setTotalCount(0); setLoading(false);
-      return;
+      return [];
     }
     const seq = ++requestSeq.current;
     setLoading(true);
@@ -188,24 +202,31 @@ export const StudentsPage = () => {
     if (filters.admission_status) params.admission_status = filters.admission_status;
 
     // surface real API errors; do NOT mask /profiles/students/ failures
-    api.get('/profiles/students/', { params })
-      .then((res) => {
-        if (seq !== requestSeq.current) return; // stale branch response
-        const body = res?.data ?? res;
-        const data = body?.data ?? body;
-        const results = Array.isArray(data) ? data : (data?.results || []);
-        const count = Array.isArray(data) ? data.length : (data?.count ?? results.length);
-        setRows((results || []).map(mapProfileRow));
-        setTotalCount(count);
-      })
-      .catch((err) => {
-        if (seq !== requestSeq.current) return;
-        setRows([]);
-        setTotalCount(0);
-        setError(extractError(err, 'Could not load students.'));
-        setErrorDetail(err?.message || '');
-      })
-      .finally(() => { if (seq === requestSeq.current) setLoading(false); });
+    try {
+      const res = await api.get('/profiles/students/', { params });
+      if (seq !== requestSeq.current) return null; // stale branch response
+      const body = res?.data ?? res;
+      const data = body?.data ?? body;
+      const results = Array.isArray(data) ? data : (data?.results || []);
+      const count = Array.isArray(data) ? data.length : (data?.count ?? results.length);
+      const mapped = (results || []).map(mapProfileRow).filter(Boolean);
+      setRows(mapped);
+      setTotalCount(count);
+      setSelectedRow((current) => {
+        if (!current) return current;
+        return mapped.find((row) => sameStudentRow(row, current)) || current;
+      });
+      return mapped;
+    } catch (err) {
+      if (seq !== requestSeq.current) return null;
+      setRows([]);
+      setTotalCount(0);
+      setError(extractError(err, 'Could not load students.'));
+      setErrorDetail(err?.message || '');
+      return [];
+    } finally {
+      if (seq === requestSeq.current) setLoading(false);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isSuperAdmin, selectedBranchId, selectedBranchesKey, filters, page, rowsPerPage]);
 
@@ -264,7 +285,7 @@ export const StudentsPage = () => {
     [batches, selectedBranchesKey, filters.course],
   );
 
-  const handleCreated = (data) => {
+  const handleCreated = async (data) => {
     // No password is ever returned. `welcome_email` is a truthful delivery status.
     const email = data?.welcome_email;
     let message = 'Student created successfully.';
@@ -279,7 +300,33 @@ export const StudentsPage = () => {
       }
     }
     setToast({ open: true, message, severity });
-    fetchData();
+    await fetchData();
+  };
+
+  const handleUpdated = async () => {
+    const current = selectedRow;
+    const results = await fetchData();
+    if (!current || results === null) return;
+
+    const match = (results || []).find((row) => sameStudentRow(row, current));
+    if (match) {
+      setSelectedRow(match);
+      return;
+    }
+
+    const key = rowProfileKey(current);
+    if (!key) return;
+    try {
+      const res = await api.get(`/profiles/students/${encodeURIComponent(key)}/`);
+      const payload = res?.data ?? res;
+      const serverProfile = Array.isArray(payload)
+        ? payload[0]
+        : (payload?.results?.[0] || payload?.data?.results?.[0] || payload || null);
+      if (serverProfile && typeof serverProfile === 'object' && !Array.isArray(serverProfile)) {
+        const mapped = mapProfileRow(serverProfile);
+        if (mapped) setSelectedRow(mapped);
+      }
+    } catch { }
   };
 
   const clearFilters = () => {
@@ -458,7 +505,7 @@ export const StudentsPage = () => {
         defaultBranchId={isSuperAdmin ? (selectedBranchId || '') : (user?.branch || '')}
       />
 
-      <StudentProfileDialog open={Boolean(selectedRow)} row={selectedRow} onClose={() => setSelectedRow(null)} onUpdated={fetchData} />
+      <StudentProfileDialog open={Boolean(selectedRow)} row={selectedRow} onClose={() => setSelectedRow(null)} onUpdated={handleUpdated} />
 
       {/* Cancel admission confirmation */}
       <Dialog open={Boolean(cancelTarget)} onClose={() => !actionBusy && setCancelTarget(null)} maxWidth="xs" fullWidth>

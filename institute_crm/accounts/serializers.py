@@ -110,7 +110,10 @@ class StudentCreateSerializer(serializers.Serializer):
     """
 
     # account
-    username = serializers.CharField(required=False, allow_blank=True)
+    username = serializers.CharField(required=False, allow_blank=True, max_length=150)
+    username_mode = serializers.ChoiceField(
+        choices=['default', 'custom'], required=False, allow_null=True,
+    )
     first_name = serializers.CharField()
     last_name = serializers.CharField(required=False, allow_blank=True)
     email = serializers.EmailField()
@@ -163,7 +166,7 @@ class StudentCreateSerializer(serializers.Serializer):
     # remains `agreed_fee`.
     num_installments = serializers.IntegerField(required=False, min_value=1)
     installments = serializers.ListField(
-        child=serializers.DictField(), required=False, allow_empty=False,
+        child=serializers.DictField(), required=False, allow_empty=True,
     )
     # Payment duration / interval: MONTHLY, ONE_AND_HALF_MONTHS, TWO_MONTHS,
     # THREE_MONTHS. Subsequent due dates = first payment date + k * interval.

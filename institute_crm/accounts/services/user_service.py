@@ -15,11 +15,14 @@ callers too.
 from __future__ import annotations
 
 import logging
+import re
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Iterable
 
 from django.conf import settings
+from django.contrib.auth.validators import UnicodeUsernameValidator
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.files.uploadedfile import UploadedFile
 from django.db import transaction
 from django.db.models import QuerySet
@@ -35,6 +38,17 @@ from institute_crm.exceptions import (
 )
 
 logger = logging.getLogger("institute_crm.accounts")
+
+
+USERNAME_MAX_LENGTH = 150
+_UNICODE_USERNAME_VALIDATOR = UnicodeUsernameValidator()
+_UNSUPPORTED_USERNAME_COMPONENT_RE = re.compile(r"[^\w.+-]+", re.UNICODE)
+_REPEATED_UNDERSCORE_RE = re.compile(r"_+")
+_WHITESPACE_RE = re.compile(r"\s+")
+
+DEFAULT_USERNAME_MODE = "default"
+CUSTOM_USERNAME_MODE = "custom"
+USERNAME_MODES = (DEFAULT_USERNAME_MODE, CUSTOM_USERNAME_MODE)
 
 
 def normalise_id_list(raw: Any) -> list[str]:
@@ -70,6 +84,63 @@ _IMAGE_SIGNATURES: tuple[tuple[bytes, str], ...] = (
     (b"\x89PNG\r\n\x1a\n", "png"),
     (b"RIFF", "webp"),  # followed by 'WEBP' at offset 8
 )
+
+
+def _safe_username_component(value: Any, fallback: str) -> str:
+    text = _WHITESPACE_RE.sub("_", str(value or "").strip())
+    text = _UNSUPPORTED_USERNAME_COMPONENT_RE.sub("_", text)
+    text = _REPEATED_UNDERSCORE_RE.sub("_", text).strip("_")
+    return text or fallback
+
+
+def _generate_student_username(*, first_name: str = "", last_name: str = "", reg_no: str) -> str:
+    """Return a valid unique ``studentname@Regno`` username.
+
+    Whitespace runs in ``studentname`` become ``_``. Any character Django's
+    ``UnicodeUsernameValidator`` would reject in a component - including ``/``
+    in registration numbers - is replaced with ``_``; repeated replacements are
+    collapsed and leading/trailing replacement underscores are trimmed. The
+    ``studentname`` portion is truncated so the full value fits 150 characters.
+    On case-insensitive collisions a numeric suffix is appended to
+    ``studentname`` before ``@`` (``name2@Regno``), preserving ``@Regno``.
+    """
+    raw_name = " ".join(part.strip() for part in (first_name or "", last_name or "") if part.strip())
+    name_part = _safe_username_component(raw_name, "student")
+    reg_part = _safe_username_component(reg_no, "Regno")
+
+    max_reg_len = USERNAME_MAX_LENGTH - len("student") - 1
+    if len(reg_part) > max_reg_len:
+        reg_part = reg_part[:max_reg_len].strip("_") or "Regno"
+
+    max_name_len = max(1, USERNAME_MAX_LENGTH - len(reg_part) - 1)
+    name_part = name_part[:max_name_len].strip("_").rstrip("_") or "student"
+    base_name = name_part
+    candidate = f"{name_part}@{reg_part}"
+    suffix_number = 2
+    while User.objects.filter(username__iexact=candidate).exists():
+        suffix = str(suffix_number)
+        suffix_number += 1
+        available = max(1, max_name_len - len(suffix))
+        stem = base_name[:available].strip("_").rstrip("_") or "student"
+        candidate = f"{stem}{suffix}@{reg_part}"
+    return candidate
+
+
+def _validate_username(value: str) -> None:
+    if len(value) > USERNAME_MAX_LENGTH:
+        raise ValidationFailed(
+            "Username is too long.",
+            field_errors={"username": [f"Ensure this field has no more than {USERNAME_MAX_LENGTH} characters."]},
+            code="username_too_long",
+        )
+    try:
+        _UNICODE_USERNAME_VALIDATOR(value)
+    except DjangoValidationError as exc:
+        raise ValidationFailed(
+            "Enter a valid username.",
+            field_errors={"username": list(exc.messages)},
+            code="invalid_username",
+        ) from exc
 
 
 class UserService:
@@ -326,6 +397,7 @@ class UserService:
                 last_name=payload.get("last_name", ""),
                 email=payload.get("email", ""),
             )
+        _validate_username(username)
         if User.objects.filter(username__iexact=username).exists():
             raise ConflictError(
                 f"The username '{username}' is already taken.",
@@ -461,10 +533,49 @@ class UserService:
                     )
                 course = course or batch.course
 
+            reg_no = (payload.get("reg_no") or "").strip()
+            if not reg_no:
+                import uuid as _uuid
+
+                reg_no = (
+                    f"ENR/{getattr(branch, 'code', 'BR')}/{timezone.now().year}/"
+                    f"{_uuid.uuid4().hex[:5].upper()}"
+                )
+            if StudentProfile.objects.filter(reg_no__iexact=reg_no, is_deleted=False).exists():
+                raise ConflictError(
+                    "That registration number is already in use.",
+                    code="reg_no_taken",
+                    field_errors={"reg_no": ["This registration number is already in use."]},
+                )
+
+            username_mode = (payload.get("username_mode") or "").strip().lower()
+            if username_mode not in USERNAME_MODES:
+                username_mode = CUSTOM_USERNAME_MODE if (payload.get("username") or "").strip() else DEFAULT_USERNAME_MODE
+            supplied_username = (payload.get("username") or "").strip()
+            if username_mode == CUSTOM_USERNAME_MODE:
+                if not supplied_username:
+                    raise ValidationFailed(
+                        "A custom username is required.",
+                        field_errors={"username": ["Enter a username."]},
+                        code="username_required",
+                    )
+                final_username = supplied_username
+            elif username_mode == DEFAULT_USERNAME_MODE:
+                final_username = ""
+            else:
+                final_username = supplied_username
+
+            if not final_username:
+                final_username = _generate_student_username(
+                    first_name=first_name,
+                    last_name=last_name,
+                    reg_no=reg_no,
+                )
+
             user = UserService.create_user(
                 actor=actor,
                 data={
-                    "username": payload.get("username"),
+                    "username": final_username,
                     "email": email,
                     "first_name": first_name,
                     "last_name": last_name,
@@ -480,21 +591,6 @@ class UserService:
             # only this boolean flag is persisted.
             user.must_change_password = True
             user.save(update_fields=["must_change_password"])
-
-            reg_no = (payload.get("reg_no") or "").strip()
-            if not reg_no:
-                import uuid as _uuid
-
-                reg_no = (
-                    f"ENR/{getattr(branch, 'code', 'BR')}/{timezone.now().year}/"
-                    f"{_uuid.uuid4().hex[:5].upper()}"
-                )
-            if StudentProfile.objects.filter(reg_no__iexact=reg_no, is_deleted=False).exists():
-                raise ConflictError(
-                    "That registration number is already in use.",
-                    code="reg_no_taken",
-                    field_errors={"reg_no": ["This registration number is already in use."]},
-                )
 
             profile = StudentProfile.objects.create(
                 user=user,

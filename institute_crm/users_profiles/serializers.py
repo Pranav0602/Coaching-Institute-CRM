@@ -266,6 +266,15 @@ class StudentProfileSerializer(serializers.ModelSerializer):
         return softwares
 
     # -- fee helpers ---------------------------------------------------------
+    def to_representation(self, obj):
+        if hasattr(obj, '_fee_summary_cache'):
+            obj._fee_summary_cache = None
+        try:
+            return super().to_representation(obj)
+        finally:
+            if hasattr(obj, '_fee_summary_cache'):
+                obj._fee_summary_cache = None
+
     def _fee_summary(self, obj):
         # Per-object cache, then bulk-injected map (list views), then single.
         cached = getattr(obj, '_fee_summary_cache', None)

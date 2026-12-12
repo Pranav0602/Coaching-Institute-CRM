@@ -440,10 +440,13 @@ class AuthService:
         try:
             validate_password(password, user=user)
         except DjangoValidationError as exc:
+            reasons = [str(message).strip() for message in exc.messages if str(message).strip()]
+            summary = "That password does not meet the security requirements."
+            detail = summary + ("\n" + "\n".join(f"- {reason}" for reason in reasons) if reasons else "")
             raise ValidationFailed(
-                "That password does not meet the security requirements.",
+                detail,
                 code="password_too_weak",
-                field_errors={"new_password": list(exc.messages)},
+                field_errors={"new_password": reasons},
             ) from exc
 
     @staticmethod
@@ -572,7 +575,7 @@ class AuthService:
         if not identifier:
             return None
         return (
-            User.objects.filter(username=identifier, is_deleted=False).first()
+            User.objects.filter(username__iexact=identifier, is_deleted=False).first()
             or User.objects.filter(email__iexact=identifier, is_deleted=False)
             .order_by("date_joined")
             .first()

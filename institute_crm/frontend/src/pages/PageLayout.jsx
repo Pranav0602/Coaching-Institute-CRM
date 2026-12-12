@@ -3,7 +3,8 @@ import {
   Box, Button, Card, CardContent, Chip, Grid, Table, TableBody,
   TableCell, TableHead, TableRow, Typography, IconButton, Skeleton,
 } from '@mui/material';
-import { Add, DeleteOutline } from '@mui/icons-material';
+import Add from '@mui/icons-material/Add';
+import DeleteOutline from '@mui/icons-material/DeleteOutline';
 
 export const PageHeader = ({ title, subtitle, action, onAction }) => (
   <Box sx={{ mb: 3, display: 'flex', justifyContent: 'space-between', gap: 2, alignItems: 'center', flexWrap: 'wrap' }}>

@@ -24,7 +24,7 @@ import calendar
 import uuid
 import logging
 from datetime import date, timedelta
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_DOWN
 from typing import Any
 from django.db import transaction
 from django.db.models import Q, QuerySet, Sum
@@ -410,7 +410,7 @@ class FinanceService:
             billed_total = plan_total
         else:
             agreed = _money(getattr(getattr(student_user, 'student_profile', None), 'agreed_fee', 0))
-            billed_total = plan_total if plan_total > ZERO else agreed
+            billed_total = agreed
         pending_balance = max(billed_total - total_paid, ZERO)
 
         open_installments = [i for i in installments if remaining[i.pk] > ZERO]
@@ -1151,6 +1151,102 @@ class FinanceService:
             },
         )
         return plan
+
+    @staticmethod
+    @transaction.atomic
+    def sync_fee_plan_to_agreed_fee(*, student_user: User, agreed_fee) -> None:
+        agreed = _money(agreed_fee)
+        plans = list(
+            StudentFeePlan.objects.select_for_update()
+            .filter(student=student_user, is_deleted=False)
+            .order_by('created_at', 'pk')
+        )
+        if not plans:
+            return
+
+        plan = plans[0]
+        plan_down_payment = _money(plan.down_payment)
+        plan.total_amount = agreed
+        plan.save(update_fields=['total_amount'])
+
+        installments = list(
+            Installment.objects.select_for_update()
+            .filter(student=student_user, is_deleted=False)
+            .order_by('due_date', 'installment_number', 'pk')
+        )
+        if not installments:
+            target_scheduled = max(agreed - plan_down_payment, ZERO)
+            if target_scheduled > ZERO:
+                Installment.objects.create(
+                    student=student_user,
+                    fee_plan=plan,
+                    fee_structure=None,
+                    installment_number=1,
+                    due_date=timezone.now().date() + timedelta(days=30),
+                    amount=target_scheduled.quantize(CENT),
+                    status=Installment.STATUS_PENDING,
+                )
+                plan.num_installments = 1
+                plan.save(update_fields=['num_installments'])
+            FinanceService.reconcile_student(student_user)
+            return
+
+        current_scheduled = sum((i.amount or ZERO for i in installments), ZERO)
+        target_scheduled = max(agreed - plan_down_payment, ZERO)
+        recon = FinanceService.student_reconciliation(student_user)
+        allocated = recon.get('allocated', {})
+        total_paid = recon['total_paid']
+        linked_paid = [FinanceService.installment_paid_amount(i) for i in installments]
+
+        can_rescale = (
+            current_scheduled > ZERO
+            and target_scheduled != current_scheduled
+            and agreed >= plan_down_payment
+            and total_paid == plan_down_payment
+            and not any(amount != ZERO for amount in linked_paid)
+        )
+        if can_rescale:
+            original = [(i.amount or ZERO) for i in installments]
+            new_amounts = [
+                (amount * target_scheduled / current_scheduled).quantize(CENT, rounding=ROUND_DOWN)
+                for amount in original[:-1]
+            ]
+            last = target_scheduled - sum(new_amounts, ZERO)
+            if last < ZERO:
+                last = ZERO
+            new_amounts.append(last.quantize(CENT))
+            diff = target_scheduled.quantize(CENT) - sum(new_amounts, ZERO)
+            if diff:
+                new_amounts[-1] = (new_amounts[-1] + diff).quantize(CENT)
+            for inst, amount in zip(installments, new_amounts):
+                if amount < ZERO:
+                    amount = ZERO
+                inst.amount = amount.quantize(CENT)
+                inst.save(update_fields=['amount'])
+        elif target_scheduled != current_scheduled:
+            delta = (target_scheduled - current_scheduled).quantize(CENT)
+            if delta > ZERO:
+                inst = installments[-1]
+                inst.amount = ((inst.amount or ZERO) + delta).quantize(CENT)
+                inst.save(update_fields=['amount'])
+            elif delta < ZERO:
+                reduction = -delta
+                removable_total = sum(
+                    (max((i.amount or ZERO) - (allocated.get(i.pk, ZERO) or ZERO), ZERO) for i in installments),
+                    ZERO,
+                )
+                if reduction <= removable_total:
+                    for inst in reversed(installments):
+                        if reduction <= ZERO:
+                            break
+                        removable = max((inst.amount or ZERO) - (allocated.get(inst.pk, ZERO) or ZERO), ZERO)
+                        take = min(removable, reduction)
+                        if take > ZERO:
+                            inst.amount = ((inst.amount or ZERO) - take).quantize(CENT)
+                            inst.save(update_fields=['amount'])
+                            reduction -= take
+
+        FinanceService.reconcile_student(student_user)
 
     # ---------------------------------------------- schedule edit permission
     #: Roles that are never allowed to edit an installment schedule. Every other

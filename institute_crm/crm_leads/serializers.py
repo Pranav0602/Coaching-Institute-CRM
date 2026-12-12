@@ -80,7 +80,7 @@ class LeadConvertSerializer(serializers.Serializer):
     down_payment_reference = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     first_payment_date = serializers.DateField(required=False, allow_null=True)
     num_installments = serializers.IntegerField(required=False, min_value=1)
-    installments = serializers.ListField(child=serializers.DictField(), required=False, allow_empty=False)
+    installments = serializers.ListField(child=serializers.DictField(), required=False, allow_empty=True)
     # SOFTWARES for the created course enrolment. For checkbox-configured
     # courses (duration_months >= 3 Civil/Electrical/Mechanical) selection rules
     # are enforced server-side; optional for legacy courses.
@@ -89,12 +89,15 @@ class LeadConvertSerializer(serializers.Serializer):
     # and persisted combined into ``CourseEnrolment.softwares``.
     domains = serializers.ListField(child=serializers.CharField(allow_blank=False), required=False)
     # Initial student login credentials. Both optional:
-    #   username - staff-supplied; stripped + validated + uniqueness-checked in
-    #              LeadService; a unique `std_<name>_<rand>` is generated if omitted/blank.
+        #   username - staff-supplied; stripped + validated + uniqueness-checked in
+        #              LeadService; a unique `studentname@Regno` is generated if omitted/blank.
     #   password - staff-supplied initial password; must satisfy AUTH_PASSWORD_VALIDATORS
     #              in LeadService; a strong random temporary password is generated if
     #              omitted/blank. Write-only; never echoed by responses; stored hashed.
     username = serializers.CharField(required=False, allow_blank=True, max_length=150)
+    username_mode = serializers.ChoiceField(
+        choices=['default', 'custom'], required=False, allow_null=True,
+    )
     password = serializers.CharField(
         required=False, allow_blank=True, min_length=8, write_only=True,
         style={'input_type': 'password'},

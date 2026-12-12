@@ -22,29 +22,77 @@ import {
   TableContainer,
   TableHead,
   TableRow,
-  LinearProgress,
   InputAdornment,
 } from '@mui/material';
-import {
-  PhotoCamera,
-  Delete,
-  Lock,
-  Person,
-  Security,
-  Visibility,
-  VisibilityOff,
-  CheckCircle,
-  Email,
-  Phone,
-  LocationCity,
-  Badge,
-} from '@mui/icons-material';
-import { useAuth } from '../context/AuthContext';
+import PhotoCamera from '@mui/icons-material/PhotoCamera';
+import Delete from '@mui/icons-material/Delete';
+import Lock from '@mui/icons-material/Lock';
+import Person from '@mui/icons-material/Person';
+import Security from '@mui/icons-material/Security';
+import Visibility from '@mui/icons-material/Visibility';
+import VisibilityOff from '@mui/icons-material/VisibilityOff';
+import Email from '@mui/icons-material/Email';
+import Phone from '@mui/icons-material/Phone';
+import LocationCity from '@mui/icons-material/LocationCity';
+import Badge from '@mui/icons-material/Badge';
+import { useAuth, ROLES } from '../context/AuthContext';
 import api from '../services/api';
+import {
+  apiErrorMessage, apiErrorMessages, fieldErrorMessages, PASSWORD_POLICY_GUIDELINES,
+} from '../services/apiErrors';
+
+const EMPTY_PASSWORD_FIELDS = { old_password: [], new_password: [], confirm_password: [] };
+
+const displayValue = (value, fallback = '—') => (
+  value === null || value === undefined || value === '' ? fallback : value
+);
+
+const formatDate = (value) => {
+  if (!value) return '—';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleDateString(undefined, { dateStyle: 'medium' });
+};
+
+const money = (value) => {
+  if (value === null || value === undefined || value === '') return '—';
+  const num = Number(value);
+  return Number.isNaN(num) ? String(value) : `₹${num.toLocaleString('en-IN')}`;
+};
+
+const batchLabel = (batch) => {
+  if (!batch) return 'Not assigned yet';
+  const name = batch.name || batch.title || batch.batch_name;
+  const code = batch.code || batch.batch_code;
+  if (name && code) return `${name} (${code})`;
+  return name || code || batch.label || 'Not assigned yet';
+};
+
+const batchList = (value) => (Array.isArray(value) && value.length > 0
+  ? value.map(batchLabel).join(', ')
+  : 'No batches');
+
+const ProfileInfoRow = ({ label, value, xs = 12, sm = 6 }) => (
+  <Grid item xs={xs} sm={sm}>
+    <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700, textTransform: 'uppercase', display: 'block' }}>
+      {label}
+    </Typography>
+    <Typography variant="body2" sx={{ fontWeight: 500, mt: 0.5, overflowWrap: 'anywhere' }}>{displayValue(value)}</Typography>
+  </Grid>
+);
+
+const profileList = (res) => {
+  const payload = res?.data ?? res ?? {};
+  if (Array.isArray(payload)) return payload;
+  if (Array.isArray(payload.results)) return payload.results;
+  if (Array.isArray(payload.data)) return payload.data;
+  if (Array.isArray(payload.data?.results)) return payload.data.results;
+  return [];
+};
 
 export const ProfilePage = () => {
   const { user, setUser } = useAuth();
   const [activeTab, setActiveTab] = useState(0);
+  const isStudent = user?.role_code === ROLES.STUDENT;
 
   // Profile Details State
   const [profileData, setProfileData] = useState({
@@ -71,11 +119,18 @@ export const ProfilePage = () => {
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [passwordLoading, setPasswordLoading] = useState(false);
   const [passwordSuccess, setPasswordSuccess] = useState('');
-  const [passwordError, setPasswordError] = useState('');
+  const [passwordError, setPasswordError] = useState([]);
+  const [passwordFieldErrors, setPasswordFieldErrors] = useState(EMPTY_PASSWORD_FIELDS);
 
   // Security Log State
   const [sessions, setSessions] = useState([]);
   const [sessionsLoading, setSessionsLoading] = useState(false);
+  const [sessionsError, setSessionsError] = useState('');
+
+  // Authenticated student's own academic + admission profile
+  const [studentProfile, setStudentProfile] = useState(null);
+  const [studentProfileLoading, setStudentProfileLoading] = useState(false);
+  const [studentProfileError, setStudentProfileError] = useState('');
 
   useEffect(() => {
     if (user) {
@@ -95,21 +150,46 @@ export const ProfilePage = () => {
     }
   }, [activeTab]);
 
+  useEffect(() => {
+    if (!isStudent || !user?.id) {
+      setStudentProfile(null);
+      return undefined;
+    }
+    let cancelled = false;
+    const fetchStudentProfile = async () => {
+      setStudentProfileLoading(true);
+      setStudentProfileError('');
+      try {
+        const res = await api.get('/profiles/students/');
+        const list = profileList(res);
+        const userId = String(user.id);
+        const own = list.find((item) => (
+          String(item.user || item.user_detail?.id || '') === userId
+        )) || list.find((item) => !item.user && !item.user_detail?.id) || null;
+        if (!cancelled) setStudentProfile(own);
+      } catch (err) {
+        if (!cancelled) {
+          setStudentProfile(null);
+          setStudentProfileError(apiErrorMessage(err, ['detail'], 'Could not load your student profile.'));
+        }
+      } finally {
+        if (!cancelled) setStudentProfileLoading(false);
+      }
+    };
+    fetchStudentProfile();
+    return () => { cancelled = true; };
+  }, [isStudent, user?.id]);
+
   const fetchSessions = async () => {
     setSessionsLoading(true);
+    setSessionsError('');
     try {
       const res = await api.get('/accounts/auth/session-activity/');
-      setSessions(res.data || []);
+      const payload = res?.data ?? [];
+      setSessions(Array.isArray(payload) ? payload : (payload?.results || []));
     } catch (err) {
-      // Fallback mock session activity for demonstration
-      setSessions([
-        {
-          id: '1',
-          action: 'LOGIN',
-          timestamp: new Date().toISOString(),
-          ip_address: '127.0.0.1',
-        },
-      ]);
+      setSessions([]);
+      setSessionsError(apiErrorMessage(err, ['detail'], 'Could not load recent security activity.'));
     } finally {
       setSessionsLoading(false);
     }
@@ -172,38 +252,26 @@ export const ProfilePage = () => {
 
       setProfileSuccess('Profile updated successfully!');
     } catch (err) {
-      setProfileError(err?.detail || err?.message || 'Failed to update profile.');
+      setProfileError(apiErrorMessage(
+        err, ['email', 'first_name', 'last_name', 'phone', 'detail'], 'Failed to update profile.',
+      ));
     } finally {
       setProfileLoading(false);
     }
   };
 
   // Change Password
-  const calculatePasswordStrength = (pass) => {
-    let score = 0;
-    if (pass.length >= 8) score += 25;
-    if (/[A-Z]/.test(pass)) score += 25;
-    if (/[0-9]/.test(pass)) score += 25;
-    if (/[^A-Za-z0-9]/.test(pass)) score += 25;
-    return score;
-  };
-
-  const passwordStrength = calculatePasswordStrength(passwordData.new_password);
-
   const handleChangePassword = async (e) => {
     e.preventDefault();
     setPasswordLoading(true);
     setPasswordSuccess('');
-    setPasswordError('');
+    setPasswordError([]);
+    setPasswordFieldErrors(EMPTY_PASSWORD_FIELDS);
 
     if (passwordData.new_password !== passwordData.confirm_password) {
-      setPasswordError('New passwords do not match.');
-      setPasswordLoading(false);
-      return;
-    }
-
-    if (passwordStrength < 50) {
-      setPasswordError('Please choose a stronger password (minimum 8 characters with numbers or symbols).');
+      const message = 'New passwords do not match.';
+      setPasswordError([message]);
+      setPasswordFieldErrors({ ...EMPTY_PASSWORD_FIELDS, confirm_password: [message] });
       setPasswordLoading(false);
       return;
     }
@@ -218,13 +286,16 @@ export const ProfilePage = () => {
       setPasswordSuccess(res.data?.message || 'Password changed successfully!');
       setPasswordData({ old_password: '', new_password: '', confirm_password: '' });
     } catch (err) {
-      setPasswordError(
-        err?.detail ||
-        (err?.new_password ? err.new_password[0] : null) ||
-        (err?.confirm_password ? err.confirm_password[0] : null) ||
-        err?.message ||
-        'Failed to change password. Please verify your current password.'
-      );
+      setPasswordError(apiErrorMessages(
+        err,
+        ['old_password', 'new_password', 'confirm_password', 'detail', 'non_field_errors'],
+        'Failed to change password. Please verify your current password.',
+      ));
+      setPasswordFieldErrors({
+        old_password: fieldErrorMessages(err, 'old_password'),
+        new_password: fieldErrorMessages(err, 'new_password'),
+        confirm_password: fieldErrorMessages(err, 'confirm_password'),
+      });
     } finally {
       setPasswordLoading(false);
     }
@@ -257,9 +328,9 @@ export const ProfilePage = () => {
                   fontWeight: 700,
                   bgcolor: 'primary.main',
                 }}
-              >
-                {user?.first_name ? user.first_name[0] : 'U'}
-              </Avatar>
+                >
+                  {(user?.first_name || user?.username || '').charAt(0).toUpperCase()}
+                </Avatar>
               <IconButton
                 component="label"
                 sx={{
@@ -282,23 +353,23 @@ export const ProfilePage = () => {
 
             <Box sx={{ flex: 1, textAlign: { xs: 'center', sm: 'left' } }}>
               <Typography variant="h5" sx={{ fontWeight: 800 }}>
-                {user?.first_name || 'User'} {user?.last_name || ''}
+                {[user?.first_name, user?.last_name].filter(Boolean).join(' ') || user?.username || '—'}
               </Typography>
               <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-                @{user?.username || 'user'} • {user?.email}
+                @{user?.username || '—'} • {user?.email || '—'}
               </Typography>
 
               <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, justifyContent: { xs: 'center', sm: 'flex-start' } }}>
                 <Chip
                   icon={<Badge sx={{ fontSize: 16 }} />}
-                  label={user?.role_name || user?.role_code || 'Super Admin'}
+                  label={user?.role_name || user?.role_code || '—'}
                   color="primary"
                   size="small"
                   sx={{ fontWeight: 600, borderRadius: 2 }}
                 />
                 <Chip
                   icon={<LocationCity sx={{ fontSize: 16 }} />}
-                  label={user?.branch_name || 'Main Campus'}
+                  label={user?.branch_name || user?.branch_code || 'Not assigned'}
                   variant="outlined"
                   size="small"
                   sx={{ borderRadius: 2 }}
@@ -395,6 +466,55 @@ export const ProfilePage = () => {
                 />
               </Grid>
 
+              {isStudent && (
+                <Grid item xs={12}>
+                  <Divider sx={{ my: 1 }} />
+                  <Typography variant="h6" sx={{ fontWeight: 800, mt: 1, mb: 2 }}>Student profile</Typography>
+                  {studentProfileLoading ? (
+                    <Box sx={{ display: 'flex', justifyContent: 'center', p: 3 }}><CircularProgress /></Box>
+                  ) : studentProfileError ? (
+                    <Alert severity="error">{studentProfileError}</Alert>
+                  ) : !studentProfile ? (
+                    <Alert severity="info">No student profile found for this account.</Alert>
+                  ) : (
+                    <Grid container spacing={2}>
+                      <ProfileInfoRow label="Registration Number" value={studentProfile.reg_no || studentProfile.enrollment_number} />
+                      <ProfileInfoRow label="Admission Status" value={studentProfile.admission_status} />
+                      <ProfileInfoRow label="Branch" value={studentProfile.branch_name || studentProfile.branch_code} />
+                      <ProfileInfoRow label="Branch Code" value={studentProfile.branch_code} />
+                      <ProfileInfoRow label="College" value={studentProfile.college_name} />
+                      <ProfileInfoRow label="Academic Branch" value={studentProfile.academic_branch} />
+                      <ProfileInfoRow label="Date of Birth" value={formatDate(studentProfile.dob)} />
+                      <ProfileInfoRow label="Gender" value={studentProfile.gender} />
+                      <ProfileInfoRow label="Blood Group" value={studentProfile.blood_group} />
+                      <ProfileInfoRow label="Address" value={studentProfile.address} />
+                      <ProfileInfoRow label="Emergency Contact" value={studentProfile.emergency_contact} />
+                      <ProfileInfoRow label="Alternate Mobile" value={studentProfile.secondary_phone} />
+                      <ProfileInfoRow
+                        label="Course"
+                        value={[studentProfile.course_title, studentProfile.course_code].filter(Boolean).join(' · ')}
+                      />
+                      <ProfileInfoRow label="Course Code" value={studentProfile.course_code} />
+                      <ProfileInfoRow label="Ongoing Batch" value={batchLabel(studentProfile.ongoing_batch)} />
+                      <ProfileInfoRow label="Completed Batches" value={batchList(studentProfile.completed_batches)} />
+                      <ProfileInfoRow label="Pending Batches" value={batchList(studentProfile.pending_batches)} />
+                      <ProfileInfoRow
+                        label="Softwares"
+                        value={(studentProfile.softwares || []).length ? studentProfile.softwares.join(', ') : 'No softwares assigned'}
+                      />
+                      <ProfileInfoRow label="Guardian Name" value={studentProfile.guardian?.name || studentProfile.guardian_name} />
+                      <ProfileInfoRow label="Guardian Phone" value={studentProfile.guardian?.phone || studentProfile.guardian_phone} />
+                      <ProfileInfoRow label="Guardian Relationship" value={studentProfile.guardian?.relationship || studentProfile.guardian_relationship} />
+                      <ProfileInfoRow label="Agreed / Billed Fee" value={money(studentProfile.fee_summary?.agreed_fee ?? studentProfile.agreed_fee)} />
+                      <ProfileInfoRow label="Fees Paid" value={money(studentProfile.fee_summary?.total_paid ?? studentProfile.total_paid)} />
+                      <ProfileInfoRow label="Pending Balance" value={money(studentProfile.fee_summary?.pending_balance ?? studentProfile.pending_balance)} />
+                      <ProfileInfoRow label="Next Due" value={formatDate(studentProfile.fee_summary?.next_due_date ?? studentProfile.next_due_date)} />
+                      <ProfileInfoRow label="Fee Status" value={studentProfile.fee_summary?.fee_status ?? studentProfile.fee_status} />
+                    </Grid>
+                  )}
+                </Grid>
+              )}
+
               {/* Photo Upload Section */}
               <Grid item xs={12}>
                 <Divider sx={{ my: 1 }} />
@@ -463,9 +583,14 @@ export const ProfilePage = () => {
                 {passwordSuccess}
               </Alert>
             )}
-            {passwordError && (
+            {passwordError.length > 0 && (
               <Alert severity="error" sx={{ mb: 3, borderRadius: 2 }}>
-                {passwordError}
+                <Typography variant="subtitle2" sx={{ fontWeight: 800, mb: 0.5 }}>Password could not be changed</Typography>
+                {passwordError.length === 1 ? passwordError[0] : (
+                  <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
+                    {passwordError.map((message) => <li key={message}>{message}</li>)}
+                  </Box>
+                )}
               </Alert>
             )}
 
@@ -475,6 +600,12 @@ export const ProfilePage = () => {
             <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
               Ensure your account is using a long and random password to stay secure.
             </Typography>
+            <Alert severity="info" sx={{ mb: 3, borderRadius: 2 }}>
+              <Typography variant="subtitle2" sx={{ fontWeight: 800, mb: 0.5 }}>Password security requirements</Typography>
+              <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
+                {PASSWORD_POLICY_GUIDELINES.map((item) => <li key={item}>{item}</li>)}
+              </Box>
+            </Alert>
 
             <Grid container spacing={3}>
               <Grid item xs={12}>
@@ -494,6 +625,8 @@ export const ProfilePage = () => {
                     ),
                   }}
                   required
+                  error={passwordFieldErrors.old_password.length > 0}
+                  helperText={passwordFieldErrors.old_password.join('\n') || undefined}
                 />
               </Grid>
 
@@ -514,38 +647,14 @@ export const ProfilePage = () => {
                     ),
                   }}
                   required
-                />
-                {passwordData.new_password && (
-                  <Box sx={{ mt: 1 }}>
-                    <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 0.5 }}>
-                      <Typography variant="caption" color="text.secondary">
-                        Password strength:
-                      </Typography>
-                      <Typography
-                        variant="caption"
-                        sx={{
-                          fontWeight: 700,
-                          color:
-                            passwordStrength >= 75
-                              ? 'success.main'
-                              : passwordStrength >= 50
-                              ? 'warning.main'
-                              : 'error.main',
-                        }}
-                      >
-                        {passwordStrength >= 75 ? 'Strong' : passwordStrength >= 50 ? 'Moderate' : 'Weak'}
-                      </Typography>
+                  error={passwordFieldErrors.new_password.length > 0}
+                  FormHelperTextProps={{ component: 'div' }}
+                  helperText={passwordFieldErrors.new_password.length > 0 ? (
+                    <Box component="ul" sx={{ m: 0, pl: 2 }}>
+                      {passwordFieldErrors.new_password.map((message) => <li key={message}>{message}</li>)}
                     </Box>
-                    <LinearProgress
-                      variant="determinate"
-                      value={passwordStrength}
-                      color={
-                        passwordStrength >= 75 ? 'success' : passwordStrength >= 50 ? 'warning' : 'error'
-                      }
-                      sx={{ height: 6, borderRadius: 3 }}
-                    />
-                  </Box>
-                )}
+                  ) : PASSWORD_POLICY_GUIDELINES.join(' ')}
+                />
               </Grid>
 
               <Grid item xs={12} sm={6}>
@@ -556,6 +665,8 @@ export const ProfilePage = () => {
                   value={passwordData.confirm_password}
                   onChange={(e) => setPasswordData({ ...passwordData, confirm_password: e.target.value })}
                   required
+                  error={passwordFieldErrors.confirm_password.length > 0}
+                  helperText={passwordFieldErrors.confirm_password.join('\n') || undefined}
                 />
               </Grid>
 
@@ -593,6 +704,8 @@ export const ProfilePage = () => {
               <Box sx={{ display: 'flex', justifyContent: 'center', p: 4 }}>
                 <CircularProgress />
               </Box>
+            ) : sessionsError ? (
+              <Alert severity="error" sx={{ borderRadius: 2 }}>{sessionsError}</Alert>
             ) : sessions.length === 0 ? (
               <Alert severity="info" sx={{ borderRadius: 2 }}>
                 No recent security activity logged.
@@ -612,24 +725,17 @@ export const ProfilePage = () => {
                     {sessions.map((item, idx) => (
                       <TableRow key={item.id || idx} hover>
                         <TableCell>
-                          <Chip
-                            label={item.action || 'LOGIN'}
-                            size="small"
-                            color={item.action === 'PASSWORD_CHANGE' ? 'secondary' : 'primary'}
-                            variant="outlined"
-                            sx={{ fontWeight: 600, borderRadius: 1.5 }}
-                          />
-                        </TableCell>
-                        <TableCell sx={{ fontFamily: 'monospace' }}>{item.ip_address || '127.0.0.1'}</TableCell>
-                        <TableCell>{new Date(item.timestamp).toLocaleString()}</TableCell>
-                        <TableCell>
-                          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, color: 'success.main' }}>
-                            <CheckCircle sx={{ fontSize: 16 }} />
-                            <Typography variant="caption" sx={{ fontWeight: 600 }}>
-                              Recorded
-                            </Typography>
-                          </Box>
-                        </TableCell>
+                            <Chip
+                              label={item.action || '—'}
+                              size="small"
+                              color={item.action === 'PASSWORD_CHANGE' ? 'secondary' : 'primary'}
+                              variant="outlined"
+                              sx={{ fontWeight: 600, borderRadius: 1.5 }}
+                            />
+                          </TableCell>
+                          <TableCell sx={{ fontFamily: 'monospace' }}>{item.ip_address || '—'}</TableCell>
+                          <TableCell>{item.timestamp ? new Date(item.timestamp).toLocaleString() : '—'}</TableCell>
+                        <TableCell>{item.status || '—'}</TableCell>
                       </TableRow>
                     ))}
                   </TableBody>

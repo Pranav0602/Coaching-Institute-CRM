@@ -2,9 +2,10 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import {
   Box, Typography, Grid, Button, Dialog,
   DialogTitle, DialogContent, DialogActions, TextField, MenuItem, Stack, CircularProgress,
-  Snackbar, Alert, Paper
+  Snackbar, Alert, Paper, FormControl, FormControlLabel, FormLabel, Radio, RadioGroup
 } from '@mui/material';
-import { Refresh, CheckCircle } from '@mui/icons-material';
+import Refresh from '@mui/icons-material/Refresh';
+import CheckCircle from '@mui/icons-material/CheckCircle';
 import api from '../services/api';
 import { STAGE_COLORS } from '../constants/pipeline';
 import { LeadCard } from '../components/leads/LeadCard';
@@ -28,6 +29,7 @@ export const LeadConversionPage = () => {
     course_id: '', batch_id: '', agreed_fee: 50000,
     installment_duration: 'MONTHLY', first_payment_date: todayStr(),
     down_payment: 0, down_payment_mode: 'CASH', down_payment_reference: '',
+    username_mode: 'default', username: '',
   });
   const [selectedSoftwares, setSelectedSoftwares] = useState([]);
   const [selectedDomains, setSelectedDomains] = useState([]);
@@ -124,6 +126,12 @@ export const LeadConversionPage = () => {
   const handleConvertLead = async () => {
     try {
       if (selectedLead) {
+        if (convertForm.username_mode === 'custom') {
+          const customUsername = convertForm.username.trim();
+          if (!customUsername) throw new Error('Enter a username.');
+          if (customUsername.length > 150) throw new Error('Username must be 150 characters or fewer.');
+          if (!/^[\p{L}\p{N}\p{M}_@.+-]+$/u.test(customUsername)) throw new Error('Use letters, numbers, and @ . + - _ only; no spaces.');
+        }
         const payload = {
           course_id: convertForm.course_id,
           batch_id: convertForm.batch_id,
@@ -132,6 +140,8 @@ export const LeadConversionPage = () => {
           first_payment_date: convertForm.first_payment_date,
           down_payment: Number(convertForm.down_payment || 0),
           down_payment_mode: convertForm.down_payment_mode,
+          username_mode: convertForm.username_mode,
+          username: convertForm.username_mode === 'custom' ? convertForm.username.trim() : '',
         };
         if (convertForm.down_payment_reference.trim()) payload.down_payment_reference = convertForm.down_payment_reference.trim();
         if (checkboxSelection) {
@@ -183,6 +193,7 @@ export const LeadConversionPage = () => {
                     course_id: l.course_id, batch_id: l.batch_id, agreed_fee: 50000,
                     installment_duration: 'MONTHLY', first_payment_date: todayStr(),
                     down_payment: 0, down_payment_mode: 'CASH', down_payment_reference: '',
+                    username_mode: 'default', username: '',
                   });
                   setSelectedSoftwares([]);
                   setSelectedDomains([]);
@@ -220,6 +231,39 @@ export const LeadConversionPage = () => {
               {batches.length > 0 ? batches.map(b => <MenuItem key={b.id} value={b.id}>{b.name} ({b.code})</MenuItem>) : <MenuItem value="">Select a batch</MenuItem>}
             </TextField>
             <TextField label="Agreed Fee Amount (INR)" fullWidth type="number" value={convertForm.agreed_fee} onChange={(e) => setConvertForm({ ...convertForm, agreed_fee: e.target.value })} />
+
+            <FormControl fullWidth>
+              <FormLabel id="lead-username-mode-label">Username</FormLabel>
+              <RadioGroup
+                row
+                aria-labelledby="lead-username-mode-label"
+                name="lead_username_mode"
+                value={convertForm.username_mode}
+                onChange={(e) => setConvertForm({ ...convertForm, username_mode: e.target.value })}
+              >
+                <FormControlLabel value="default" control={<Radio />} label="Use default username (studentname@Regno)" />
+                <FormControlLabel value="custom" control={<Radio />} label="Set custom username" />
+              </RadioGroup>
+            </FormControl>
+            {convertForm.username_mode === 'default' ? (
+              <TextField
+                label="Default username preview"
+                fullWidth
+                value={`${((selectedLead?.name || 'studentname').trim().replace(/\s+/g, '_').replace(/[^\p{L}\p{N}\p{M}_.+-]+/gu, '_'))}@Regno`}
+                InputProps={{ readOnly: true }}
+                helperText="Reg No will be auto-generated; preview shows studentname@Regno."
+              />
+            ) : (
+              <TextField
+                label="Custom Username"
+                fullWidth
+                required
+                value={convertForm.username}
+                onChange={(e) => setConvertForm({ ...convertForm, username: e.target.value })}
+                helperText="Letters, numbers, and @ . + - _ only; no spaces. Must be unique."
+                inputProps={{ maxLength: 150 }}
+              />
+            )}
 
             <TextField select label="Payment Duration / Interval" fullWidth value={convertForm.installment_duration} onChange={(e) => setConvertForm({ ...convertForm, installment_duration: e.target.value })}>
               {INSTALLMENT_DURATIONS.map((d) => <MenuItem key={d.value} value={d.value}>{d.label}</MenuItem>)}

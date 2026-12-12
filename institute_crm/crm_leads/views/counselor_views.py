@@ -71,6 +71,7 @@ class LeadViewSet(viewsets.ModelViewSet):
                 domains=serializer.validated_data.get('domains'),
                 username=serializer.validated_data.get('username'),
                 password=serializer.validated_data.get('password'),
+                username_mode=serializer.validated_data.get('username_mode'),
             )
             return Response(res, status=status.HTTP_201_CREATED)
         except DomainError:
