@@ -91,6 +91,12 @@ flowchart TD
 
 ## 3. Deployment Commands
 
+### Elastic Beanstalk from GitHub (default — no manual zip)
+Pushing backend changes to `main` deploys automatically via
+`.github/workflows/deploy-elasticbeanstalk.yml`. One-time setup
+(deploy-only IAM user, GitHub Secrets/Variables, EB environment
+properties): see `ELASTIC_BEANSTALK_GITHUB_DEPLOY.md`.
+
 ### Local Docker Testing
 ```bash
 # Clone repository and navigate to root directory

@@ -1,0 +1,127 @@
+# Deploy the Django backend (institute_crm/) to AWS Elastic Beanstalk on
+# every push to main. No manual zip: GitHub Actions packages the backend,
+# uploads it to Elastic Beanstalk's S3 bucket, creates an application
+# version, and rolls the environment to it.
+#
+# One-time setup (GitHub Settings > Secrets and variables > Actions):
+#   Secrets:    AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY
+#   Variables:  AWS_REGION, EB_APPLICATION_NAME, EB_ENVIRONMENT_NAME
+#               (optional: EB_S3_BUCKET - defaults to the standard
+#                elasticbeanstalk-<region>-<account-id> bucket that
+#                Elastic Beanstalk creates for application versions)
+# Full walkthrough: institute_crm/ELASTIC_BEANSTALK_GITHUB_DEPLOY.md
+
+name: Deploy backend to Elastic Beanstalk
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "institute_crm/**"
+      - ".github/workflows/deploy-elasticbeanstalk.yml"
+      - "!institute_crm/frontend/**"
+      - "!institute_crm/mobile/**"
+      - "!institute_crm/media/**"
+  workflow_dispatch:
+
+# Never deploy twice at once; let a queued run wait for the current one.
+concurrency:
+  group: elasticbeanstalk-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION }}
+  EB_APPLICATION_NAME: ${{ vars.EB_APPLICATION_NAME }}
+  EB_ENVIRONMENT_NAME: ${{ vars.EB_ENVIRONMENT_NAME }}
+  VERSION_LABEL: github-${{ github.sha }}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check deploy configuration
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        run: |
+          fail=0
+          for v in AWS_REGION EB_APPLICATION_NAME EB_ENVIRONMENT_NAME AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
+            if [ -z "${!v}" ]; then
+              echo "::error::Missing $v. Set it under GitHub Settings > Secrets and variables > Actions (see institute_crm/ELASTIC_BEANSTALK_GITHUB_DEPLOY.md)."
+              fail=1
+            fi
+          done
+          exit $fail
+
+      - uses: actions/checkout@v4
+
+      - name: Package backend only (manage.py at zip root)
+        run: |
+          mkdir -p deploy-bundle
+          rsync -a \
+            --exclude 'frontend/' \
+            --exclude 'mobile/' \
+            --exclude 'media/' \
+            --exclude 'staticfiles/' \
+            --exclude 'node_modules/' \
+            --exclude '__pycache__/' \
+            --exclude '.venv/' \
+            --exclude '.env' \
+            --exclude '*.pyc' \
+            --exclude '*.sqlite3' \
+            --exclude 'STUDENT_DATA_CRM.xlsx' \
+            institute_crm/ deploy-bundle/
+          chmod +x deploy-bundle/.platform/hooks/predeploy/*.sh
+          test -f deploy-bundle/manage.py
+          test -f deploy-bundle/requirements.txt
+          test -f deploy-bundle/Procfile
+          (cd deploy-bundle && zip -qr ../deploy.zip .)
+          echo "Bundle contents (top level):"
+          unzip -l deploy.zip | awk '{print $4}' | grep -v '^$' | cut -d/ -f1 | sort -u
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Upload bundle and deploy to Elastic Beanstalk
+        run: |
+          BUCKET="${{ vars.EB_S3_BUCKET }}"
+          if [ -z "$BUCKET" ]; then
+            ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+            BUCKET="elasticbeanstalk-${AWS_REGION}-${ACCOUNT_ID}"
+          fi
+          KEY="institute-crm-backend/${VERSION_LABEL}.zip"
+
+          aws s3 cp deploy.zip "s3://${BUCKET}/${KEY}"
+
+          aws elasticbeanstalk create-application-version \
+            --application-name "$EB_APPLICATION_NAME" \
+            --version-label "$VERSION_LABEL" \
+            --source-bundle S3Bucket="$BUCKET",S3Key="$KEY" \
+            --description "GitHub Actions ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${GITHUB_SHA}"
+
+          aws elasticbeanstalk update-environment \
+            --application-name "$EB_APPLICATION_NAME" \
+            --environment-name "$EB_ENVIRONMENT_NAME" \
+            --version-label "$VERSION_LABEL"
+
+          echo "Waiting for environment to finish updating (this can take several minutes)..."
+          aws elasticbeanstalk wait environment-updated \
+            --environment-names "$EB_ENVIRONMENT_NAME" || \
+            echo "::warning::Environment did not report updated in time; check the Elastic Beanstalk console."
+
+      - name: Report environment status
+        if: always()
+        run: |
+          aws elasticbeanstalk describe-environments \
+            --application-name "$EB_APPLICATION_NAME" \
+            --environment-names "$EB_ENVIRONMENT_NAME" \
+            --query 'Environments[0].{Status:Status,Health:HealthStatus,Version:VersionLabel,Updated:StatusUpdatedAt}' \
+            --output table || true
