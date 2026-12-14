@@ -35,8 +35,8 @@ export const Login = ({ onOpenEnquiry, onBackToLanding }) => {
   };
   
   // Login Form States
-  const [username, setUsername] = useState('admin');
-  const [password, setPassword] = useState('Admin@123');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
   const [rememberMe, setRememberMe] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -106,7 +106,7 @@ export const Login = ({ onOpenEnquiry, onBackToLanding }) => {
 
   // Open Forgot Modal
   const handleOpenForgot = () => {
-    setForgotAccount(username !== 'admin' ? username : '');
+    setForgotAccount(username || '');
     setForgotStep(1);
     setForgotAlert({ severity: '', message: '', messages: [] });
     setForgotFieldErrors({ otp: [], new_password: [], confirm_password: [] });
@@ -392,6 +392,7 @@ export const Login = ({ onOpenEnquiry, onBackToLanding }) => {
                   label="Username or Email"
                   variant="outlined"
                   fullWidth
+                  autoComplete="username"
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   onFocus={() => warmBackend()}
@@ -412,6 +413,7 @@ export const Login = ({ onOpenEnquiry, onBackToLanding }) => {
                   type={showPassword ? 'text' : 'password'}
                   variant="outlined"
                   fullWidth
+                  autoComplete="current-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   InputProps={{
