@@ -544,34 +544,39 @@ SECURE_HSTS_PRELOAD = env_bool("SECURE_HSTS_PRELOAD", default=False)
 
 
 # ---------------------------------------------------------------------------
-# Transactional email - Django SMTP email backend via Gmail
+# Transactional email - Amazon SES (production) via accounts.services.email_provider
 # (see accounts.services.welcome_email)
 # ---------------------------------------------------------------------------
-# Django email backend. Default: SMTP through Gmail (smtp.gmail.com, port 587,
-# STARTTLS). Override EMAIL_BACKEND for local dev/tests (console/locmem);
-# automated tests never hit the network.
+# Production delivery is the SES API provider (EMAIL_PROVIDER=ses): boto3
+# ses:SendEmail, credentials from the host chain (Elastic Beanstalk instance
+# role needs ses:SendEmail). The sender must be on an SES-verified domain in
+# AWS_SES_REGION. Django's SMTP backend below is only used by the legacy
+# EMAIL_PROVIDER=smtp path (local dev / Gmail / SES SMTP credentials).
 EMAIL_BACKEND = env_str("EMAIL_BACKEND", "django.core.mail.backends.smtp.EmailBackend")
-EMAIL_HOST = env_str("EMAIL_HOST", "smtp.gmail.com")
+EMAIL_HOST = env_str("EMAIL_HOST", "")
 EMAIL_PORT = env_int("EMAIL_PORT", 587)
 EMAIL_USE_TLS = env_bool("EMAIL_USE_TLS", default=True)
 # Seconds to wait on the SMTP socket before giving up; email errors never block
 # admission, but this keeps the HTTP response inside the frontend timeout.
 EMAIL_TIMEOUT = env_int("EMAIL_TIMEOUT", 10)
-# SECRET: Gmail account username (the Gmail address); read ONLY from the backend
-# environment; never commit, log, or expose. (Alias env name: EMAIL_HOST_USER.)
-EMAIL_HOST_USER = env_str("GMAIL_USERNAME", env_str("EMAIL_HOST_USER", ""))
-# SECRET: Gmail APP PASSWORD (16-char app password, NOT the account password);
-# read ONLY from the backend environment; never commit, log, or expose.
-# (Alias env name: EMAIL_HOST_PASSWORD.) Generate at https://myaccount.google.com/apppasswords
-EMAIL_HOST_PASSWORD = env_str("GMAIL_APP_PASSWORD", env_str("EMAIL_HOST_PASSWORD", ""))
-# Sender address for outgoing mail; read from the environment. With Gmail SMTP
-# this must be the Gmail account address (or a configured alias).
-# GMAIL_FROM_EMAIL and Django's DEFAULT_FROM_EMAIL can override the authenticated
-# Gmail address; otherwise use the Gmail login as the sender. This lets a basic
-# Gmail setup work with only GMAIL_USERNAME and GMAIL_APP_PASSWORD configured.
+# SECRET (smtp provider only): SMTP username/password; read ONLY from the
+# backend environment; never commit, log, or expose. The SES API provider
+# needs no env credentials. (GMAIL_USERNAME/GMAIL_APP_PASSWORD remain as
+# fallback aliases for an existing Gmail SMTP setup during migration.)
+EMAIL_HOST_USER = env_str("EMAIL_HOST_USER", "") or env_str("GMAIL_USERNAME", "")
+EMAIL_HOST_PASSWORD = env_str("EMAIL_HOST_PASSWORD", "") or env_str("GMAIL_APP_PASSWORD", "")
+# SES: region where the sending domain identity is verified. Falls back to
+# AWS_REGION (above); set explicitly on Elastic Beanstalk to the SES region.
+AWS_SES_REGION = env_str("AWS_SES_REGION", "") or AWS_REGION
+# Sender address for outgoing mail; read from the environment. For SES this
+# must be an address on the verified domain, e.g. no-reply@verified-domain.
+# Precedence: SES_FROM_EMAIL > AWS_SES_SENDER_EMAIL (also read by
+# aws_services notification service) > DEFAULT_FROM_EMAIL > GMAIL_FROM_EMAIL.
 DEFAULT_FROM_EMAIL = (
-    env_str("GMAIL_FROM_EMAIL", "").strip()
+    env_str("SES_FROM_EMAIL", "").strip()
+    or env_str("AWS_SES_SENDER_EMAIL", "").strip()
     or env_str("DEFAULT_FROM_EMAIL", "").strip()
+    or env_str("GMAIL_FROM_EMAIL", "").strip()
     or EMAIL_HOST_USER.strip()
 )
 # Optional sender display name; defaults to institute name when empty.
@@ -579,8 +584,8 @@ EMAIL_FROM_NAME = env_str("EMAIL_FROM_NAME", "")
 #
 # NOTHING sends by default. A welcome email goes out only when WELCOME_EMAIL_ENABLED=true
 # AND a provider is configured. EMAIL_PROVIDER=console (default) does sanitized local
-# logging with no network and no secrets; EMAIL_PROVIDER=smtp sends through the Django
-# SMTP backend above (Gmail). No mail is attempted without configured Gmail credentials.
+# logging with no network and no secrets; EMAIL_PROVIDER=ses sends via the SES API;
+# EMAIL_PROVIDER=smtp sends through the Django SMTP backend above.
 EMAIL_PROVIDER = env_str("EMAIL_PROVIDER", "console").strip().lower() or "console"
 WELCOME_EMAIL_ENABLED = env_bool("WELCOME_EMAIL_ENABLED", default=False)
 # Test mode (default ON) is fail closed: mail goes ONLY to explicit allowlisted test

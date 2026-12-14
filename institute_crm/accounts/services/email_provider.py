@@ -8,20 +8,25 @@ provider is chosen by ``settings.EMAIL_PROVIDER``:
 * ``console`` (default) - development / automated tests. No network, no secrets.
   Emits *sanitized* diagnostics only; it never logs message bodies, which may
   contain a one-time credential.
-* ``smtp`` - send through Django's configured email backend. The project
-  configures ``django.core.mail.backends.smtp.EmailBackend`` for Gmail SMTP
-  (``smtp.gmail.com``, port 587, TLS). The Gmail username, app password and
-  sender address are read ONLY from backend settings/environment
-  (``EMAIL_HOST_USER`` / ``EMAIL_HOST_PASSWORD`` / ``DEFAULT_FROM_EMAIL``;
-  env ``GMAIL_USERNAME`` / ``GMAIL_APP_PASSWORD`` / ``GMAIL_FROM_EMAIL``).
+* ``ses`` - send via the Amazon SES ``SendEmail`` API (boto3). The sender
+  address must belong to a domain/identity verified in SES (in
+  ``settings.AWS_SES_REGION``). No SMTP credentials exist;
+  boto3 resolves credentials from the default chain (on Elastic Beanstalk,
+  the instance role, which needs ``ses:SendEmail`` only - never put SES or
+  IAM keys in env vars). This is the production provider.
+* ``smtp`` - send through Django's configured email backend (retained for
+  local development / legacy setups, e.g. Gmail SMTP or SES SMTP
+  credentials). Host/credentials come ONLY from backend settings/environment
+  (``EMAIL_HOST_USER`` / ``EMAIL_HOST_PASSWORD`` / ``DEFAULT_FROM_EMAIL``).
   Credentials are never exposed to clients, logged, echoed in errors, or
   written to tracked files. Swapping providers requires no change to admission
   logic - implement :class:`EmailProvider` and register it.
 
 Sending is only attempted when ``settings.WELCOME_EMAIL_ENABLED`` is true, the
-caller (``WelcomeEmailService``) has validated configuration, and Gmail SMTP
-credentials are present. Nothing here ever makes a network call in tests;
-providers are injected/mocked. No real email is sent without credentials.
+caller (``WelcomeEmailService``) has validated configuration, and (for
+``smtp``) credentials are present. Nothing here ever makes a network call in
+tests; providers are injected/mocked. No real email is sent without
+credentials/configuration.
 
 Security notes
 --------------
@@ -42,6 +47,7 @@ logger = logging.getLogger("institute_crm.accounts.email")
 #: Provider identifiers (``settings.EMAIL_PROVIDER``).
 PROVIDER_CONSOLE = "console"
 PROVIDER_SMTP = "smtp"
+PROVIDER_SES = "ses"
 
 #: Safe, actionable guidance shown when a message cannot be delivered. Never
 #: contains a secret; staff are pointed at the existing account-recovery flow.
@@ -149,17 +155,109 @@ class ConsoleEmailProvider(EmailProvider):
         return EmailSendResult(ok=True, provider=self.name, provider_message_id=None)
 
 
+class SESEmailProvider(EmailProvider):
+    """Send via the Amazon SES ``SendEmail`` API (boto3).
+
+    The ``From`` address must be on an SES-verified domain/identity in
+    ``settings.AWS_SES_REGION`` (falling back to ``AWS_REGION``). Credentials
+    come from boto3's default chain - on Elastic Beanstalk that is the
+    instance role (grant it ``ses:SendEmail``); locally it may be env vars
+    or a shared profile. No credential values are read, logged, or returned
+    here. All provider errors are caught at this boundary and returned as a
+    sanitized :class:`EmailSendResult` (SES error code included, e.g.
+    ``MessageRejected`` when the sender identity is not verified).
+
+    ``client`` is injectable for tests so no network call is ever made there.
+    """
+
+    name = PROVIDER_SES
+
+    def __init__(self, client=None, *, region_name: str | None = None):
+        self._client = client
+        self._region_name = region_name
+
+    def _ses_client(self):
+        if self._client is not None:
+            return self._client
+        import boto3
+
+        from django.conf import settings
+
+        region = (
+            self._region_name
+            or str(getattr(settings, "AWS_SES_REGION", "") or "").strip()
+            or str(getattr(settings, "AWS_REGION", "") or "").strip()
+        )
+        return boto3.client("ses", region_name=region or None)
+
+    def send(self, message: EmailMessage) -> EmailSendResult:
+        try:
+            client = self._ses_client()
+        except Exception as exc:  # noqa: BLE001 - provider boundary
+            return EmailSendResult(
+                ok=False, provider=self.name, error_code="not_configured",
+                error_message=(
+                    "SES client could not be created (boto3/credentials/region). "
+                    "No mail was attempted."
+                ),
+            )
+        try:
+            response = client.send_email(
+                Source=_format_from(message.from_name, message.from_email),
+                Destination={"ToAddresses": list(message.to)},
+                Message={
+                    "Subject": {"Data": message.subject, "Charset": "UTF-8"},
+                    "Body": {
+                        "Html": {"Data": message.html, "Charset": "UTF-8"},
+                        "Text": {"Data": message.text, "Charset": "UTF-8"},
+                    },
+                },
+            )
+            message_id = (response or {}).get("MessageId")
+            if not message_id:
+                return EmailSendResult(
+                    ok=False, provider=self.name, error_code="not_sent",
+                    error_message="SES SendEmail returned no MessageId.",
+                )
+            return EmailSendResult(
+                ok=True, provider=self.name, provider_message_id=str(message_id),
+            )
+        except Exception as exc:  # noqa: BLE001 - provider boundary: sanitize & swallow
+            safe = sanitize_diagnostic(exc)
+            code = _ses_error_code(exc) or type(exc).__name__
+            logger.warning(
+                "SES delivery failed provider=%s code=%s recipients=%d from_domain=%s "
+                "detail=%s",
+                self.name, code, len(message.to), _domain_of(message.from_email), safe,
+            )
+            return EmailSendResult(
+                ok=False, provider=self.name, error_code=code, error_message=safe,
+            )
+
+
+def _ses_error_code(exc: BaseException) -> str:
+    """Extract the SES error code from a botocore ClientError, if present."""
+    response = getattr(exc, "response", None)
+    if isinstance(response, dict):
+        code = (response.get("Error") or {}).get("Code")
+        if code:
+            return str(code)
+    return ""
+
+
 class SMTPEmailProvider(EmailProvider):
-    """Send through Django's configured email backend (Gmail SMTP).
+    """Send through Django's configured email backend (SMTP).
 
-    Uses ``django.core.mail`` so ``settings.EMAIL_BACKEND`` applies; the project
-    configures ``django.core.mail.backends.smtp.EmailBackend`` for Gmail
-    (``smtp.gmail.com``, port 587, TLS). The Gmail username, app password and
-    sender address come only from backend settings/environment; they are never
-    logged, returned, or echoed in errors. All provider errors are caught at
-    this boundary and re-raised as a sanitized :class:`EmailSendResult`.
+    Uses ``django.core.mail`` so ``settings.EMAIL_BACKEND`` applies (default
+    ``django.core.mail.backends.smtp.EmailBackend``). Retained for local
+    development / legacy setups (e.g. Gmail SMTP, or SES SMTP credentials
+    with host ``email-smtp.<region>.amazonaws.com``). Production uses the
+    ``ses`` provider above. Credentials come only from backend
+    settings/environment; they are never logged, returned, or echoed in
+    errors. All provider errors are caught at this boundary and returned as
+    a sanitized :class:`EmailSendResult`.
 
-    No network call is attempted unless Gmail SMTP credentials are configured.
+    No network call is attempted unless SMTP credentials are configured.
     """
 
     name = PROVIDER_SMTP
@@ -178,7 +276,7 @@ class SMTPEmailProvider(EmailProvider):
             return EmailSendResult(
                 ok=False, provider=self.name, error_code="not_configured",
                 error_message=(
-                    "Gmail SMTP credentials are not configured on the backend "
+                    "SMTP credentials are not configured on the backend "
                     "(EMAIL_HOST_USER / EMAIL_HOST_PASSWORD). No mail was attempted."
                 ),
             )
@@ -225,6 +323,8 @@ def _format_from(name: str, email: str) -> str:
 def get_email_provider(provider_name: str | None) -> EmailProvider:
     """Construct the configured provider. Unknown names fall back to console."""
     name = (provider_name or PROVIDER_CONSOLE).strip().lower()
+    if name == PROVIDER_SES:
+        return SESEmailProvider()
     if name == PROVIDER_SMTP:
         return SMTPEmailProvider()
     return ConsoleEmailProvider()

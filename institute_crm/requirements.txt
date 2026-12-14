@@ -38,11 +38,12 @@ argon2-cffi>=23.1.0
 # without credentials.
 boto3>=1.34.0
 
-# Transactional email uses Django's built-in SMTP backend (Gmail:
-# smtp.gmail.com, port 587, TLS). Credentials come from backend env vars
-# GMAIL_USERNAME / GMAIL_APP_PASSWORD / GMAIL_FROM_EMAIL. No extra dependency.
-# Welcome email additionally requires EMAIL_PROVIDER=smtp + WELCOME_EMAIL_ENABLED=true;
-# the default EMAIL_PROVIDER=console sends nothing over the network.
+# Transactional email production delivery uses the Amazon SES API via boto3
+# (ses:SendEmail; credentials from the host chain, e.g. the Elastic Beanstalk
+# instance role - no env-var keys). Django's built-in SMTP backend remains only
+# for the legacy EMAIL_PROVIDER=smtp path. Welcome email additionally requires
+# EMAIL_PROVIDER=ses (or smtp) + WELCOME_EMAIL_ENABLED=true; the default
+# EMAIL_PROVIDER=console sends nothing over the network.
 
 # Document text extraction for the RAG knowledge-base upload flow
 pypdf>=4.0.0

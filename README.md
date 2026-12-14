@@ -212,7 +212,7 @@ courses + branch, batches, **students enrolled per assigned course**, weekly/tod
 teacher's own assignments and branch.
 
 
-## Student admission welcome email (Gmail SMTP)
+## Student admission welcome email (AWS SES)
 
 When a new student is admitted via `POST /api/v1/accounts/users/create-student/`,
 exactly one **welcome email** is sent **after** the admission transaction commits,
@@ -242,43 +242,51 @@ Subject: `Welcome to the Graphix Family! | Student Portal Login Details`.
 Placeholders `[Student Name]`, `[Registration ID]`, `[Username]`, `[Password]`,
 `[Student Portal Link]` map to name, `StudentProfile.reg_no`, `User.username`,
 the temporary password, and `STUDENT_PORTAL_LOGIN_URL`. Sending happens only
-backend-side; the browser never receives Gmail credentials and never calls
-Gmail. Provider is a small adapter (`accounts/services/email_provider.py`);
-`console` (sanitized local log, no network) for dev/tests, `smtp` sends through
-Django's SMTP email backend, configured for Gmail. Nothing sends by default.
+backend-side; the browser never receives any credentials. Provider is a small
+adapter (`accounts/services/email_provider.py`); `console` (sanitized local
+log, no network) for dev/tests, `ses` sends via the Amazon SES API (boto3,
+production), `smtp` sends through Django's SMTP email backend (legacy/local
+only, e.g. Gmail). Nothing sends by default.
 
-### Email backend (Django SMTP via Gmail)
-`institute_crm/settings.py` configures Django's
-`django.core.mail.backends.smtp.EmailBackend` for Gmail SMTP:
+### Email backend (SES API)
+`institute_crm/settings.py` configures the SES API provider used by
+`accounts/services/email_provider.py`:
 
 ```
-EMAIL_BACKEND=django.core.mail.backends.smtp.EmailBackend   # default
-EMAIL_HOST=smtp.gmail.com                                   # default
-EMAIL_PORT=587                                              # default
-EMAIL_USE_TLS=true                                          # default (STARTTLS)
+EMAIL_PROVIDER=ses                                          # production
+AWS_SES_REGION=ap-southeast-2                             # SES-verified domain region
+SES_FROM_EMAIL=no-reply@your-verified-domain.com            # sender on verified domain
 ```
+
+The SES provider calls `ses:SendEmail` via boto3. Credentials come from the
+host credential chain — on Elastic Beanstalk the instance role (grant it
+`ses:SendEmail` only). **Never** put SES/IAM access keys in env vars or the
+repo. Django's SMTP backend (`EMAIL_BACKEND`/`EMAIL_HOST`, port 587, TLS)
+is retained only for the legacy `EMAIL_PROVIDER=smtp` path.
 
 ### Environment (backend only; `.env` is git-ignored; never commit secrets)
 Set in `institute_crm/.env` or deployment secrets. Full list in
 `institute_crm/.env.example`.
 
 ```
-GMAIL_USERNAME=                        # Gmail account username/address for SMTP auth
-GMAIL_APP_PASSWORD=                    # 16-char Gmail APP PASSWORD (not the account password);
-                                       #   https://myaccount.google.com/apppasswords (needs 2FA);
-                                       #   backend-only; never commit/log/echo
-GMAIL_FROM_EMAIL=                      # optional; defaults to GMAIL_USERNAME (or use a configured alias)
+SES_FROM_EMAIL=                        # sender on your SES-verified domain, e.g. no-reply@your-domain.com
+                                       # (aliases: AWS_SES_SENDER_EMAIL, DEFAULT_FROM_EMAIL)
+AWS_SES_REGION=ap-southeast-2          # region where the domain identity is verified
+AWS_REGION=ap-southeast-2              # app region; fallback for AWS_SES_REGION
 EMAIL_FROM_NAME=                       # optional sender display name; defaults to institute name
 ```
 
-Django-named aliases are also accepted: `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`,
-`DEFAULT_FROM_EMAIL`. If neither sender variable is set, the Gmail username is
-used as the sender. No credentials are hardcoded; **no mail is attempted
-without a configured Gmail username and app password.**
+No email credentials are configured via env vars for SES (host credential
+chain / Elastic Beanstalk instance role with `ses:SendEmail`). `GMAIL_*` /
+`EMAIL_HOST_USER` / `EMAIL_HOST_PASSWORD` are only read by the legacy
+`smtp` provider. **No mail is attempted without a valid sender on the
+verified domain.** Note the Elastic Beanstalk environment region must
+match the SES region where the domain is verified (e.g. both
+`ap-southeast-2`).
 
 ### Welcome-email delivery settings
 ```
-EMAIL_PROVIDER=console                 # console (default) | smtp
+EMAIL_PROVIDER=console                 # console (default) | ses (production) | smtp (legacy/local)
 WELCOME_EMAIL_ENABLED=false            # MUST be true to send
 WELCOME_EMAIL_TEST_MODE=true           # test mode (default) is FAIL CLOSED
 WELCOME_EMAIL_TEST_RECIPIENTS=         # comma-separated allowlist; empty => refuse
@@ -286,20 +294,30 @@ STUDENT_PORTAL_LOGIN_URL=              # e.g. http://localhost:5173
 INSTITUTE_NAME=Infinite Graphix Technologies Private Limited
 ```
 
-### Enable Gmail sending
-1. Create a Gmail account; enable **2-Step Verification**; generate a
-   **Gmail app password** at `https://myaccount.google.com/apppasswords`.
-   Never use or commit the normal account password. Never paste credentials
-   into chat, examples, tests, frontend, or logs; a leaked app password should
-   be **revoked + regenerated** in Google Account settings.
-2. Put values ONLY in ignored `institute_crm/.env` or deployment secrets:
-   `GMAIL_USERNAME=your-gmail@gmail.com`,
-   `GMAIL_APP_PASSWORD=<16-char app password>`. The Gmail username is used as
-   the sender by default; set `GMAIL_FROM_EMAIL=your-gmail@gmail.com` only to
-   override it with the account address or a configured alias.
-3. Set `STUDENT_PORTAL_LOGIN_URL` to your frontend sign-in URL.
-4. **Test mode (recommended):** `EMAIL_PROVIDER=smtp`,
-   `WELCOME_EMAIL_ENABLED=true`, `WELCOME_EMAIL_TEST_MODE=true`,
+### Enable SES sending
+1. In the SES console (region must match the Elastic Beanstalk environment
+   region, e.g. `ap-southeast-2`), verify your sending domain under
+   **Verified identities** and configure DKIM/SPF/DMARC DNS records as
+   shown. If the account is still in the SES **sandbox**, only verified
+   recipient addresses can receive mail — request production access
+   (SES console → Account dashboard → Request production access) before
+   emailing students.
+2. Grant the Elastic Beanstalk **instance role** `ses:SendEmail`
+   (IAM → Roles → the role in your environment's instance profile →
+   Add permissions → Create inline policy:
+   `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"ses:SendEmail","Resource":"*"}]}`).
+   No access keys go in env vars.
+3. Set on the Elastic Beanstalk environment (Configuration → Software →
+   Environment properties), or in local `.env`:
+   `EMAIL_PROVIDER=ses`, `AWS_SES_REGION=<ses-region>`,
+   `SES_FROM_EMAIL=no-reply@your-verified-domain.com`,
+   `AWS_SES_SENDER_EMAIL=no-reply@your-verified-domain.com`
+   (also used by the finance/communications SES notifications), and
+   `STUDENT_PORTAL_LOGIN_URL` to your frontend sign-in URL. Remove any
+   `GMAIL_*` / `EMAIL_HOST_*` values — they are only read by the legacy
+   `smtp` provider.
+4. **Test mode (recommended first):** `WELCOME_EMAIL_ENABLED=true`,
+   `WELCOME_EMAIL_TEST_MODE=true`,
    `WELCOME_EMAIL_TEST_RECIPIENTS=your-test-inbox@example.com`. Mail goes ONLY
    to the allowlist, never the student's real address; one student's credentials
    per message; never a shared-inbox digest. Fails closed if the list is empty.
@@ -307,9 +325,10 @@ INSTITUTE_NAME=Infinite Graphix Technologies Private Limited
 5. **Disable:** `WELCOME_EMAIL_ENABLED=false` (nothing sends) or
    `EMAIL_PROVIDER=console`. Admission always succeeds regardless of email.
 
-**Security:** Gmail username, app password, and sender read only from backend
-env/secrets; sanitized diagnostics (no request bodies, app passwords, keys,
-passwords, or credential-bearing content in logs); network delivery outside the
+**Security:** sender and region read only from backend env; SES credentials
+come from the host credential chain (instance role), never env vars/logs;
+sanitized diagnostics (no request bodies, keys, passwords, or
+credential-bearing content in logs); network delivery outside the
 DB transaction and cannot roll back admission; authorization, branch isolation,
 enrolment, fee-plan, sign-in, and recovery are unchanged. No DB model or queue
 added.

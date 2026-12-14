@@ -193,7 +193,28 @@ class WelcomeConfigTests(TransactionTestCase):
             student_email="a@x.com", config=self._cfg(from_email=""), provider=provider,
         )
         self.assertEqual(status.status, STATUS_NOT_CONFIGURED)
-        self.assertIn("GMAIL_FROM_EMAIL", status.reason)
+        self.assertIn("DEFAULT_FROM_EMAIL", status.reason)
+        self.assertEqual(provider.calls, 0)
+
+    def test_missing_ses_sender_references_verified_domain(self):
+        provider = FakeProvider()
+        status = send_admission_welcome(
+            student_name="A", reg_no="R", username="u", temporary_password="p",
+            student_email="a@x.com", config=self._cfg(provider="ses", from_email=""), provider=provider,
+        )
+        self.assertEqual(status.status, STATUS_NOT_CONFIGURED)
+        self.assertIn("SES_FROM_EMAIL", status.reason)
+        self.assertEqual(provider.calls, 0)
+
+    def test_missing_ses_region(self):
+        provider = FakeProvider()
+        with override_settings(AWS_SES_REGION="", AWS_REGION=""):
+            status = send_admission_welcome(
+                student_name="A", reg_no="R", username="u", temporary_password="p",
+                student_email="a@x.com", config=self._cfg(provider="ses"), provider=provider,
+            )
+        self.assertEqual(status.status, STATUS_NOT_CONFIGURED)
+        self.assertIn("AWS_SES_REGION", status.reason)
         self.assertEqual(provider.calls, 0)
 
     def test_missing_portal_url_config(self):

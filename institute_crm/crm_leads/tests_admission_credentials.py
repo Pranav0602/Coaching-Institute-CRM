@@ -1,7 +1,7 @@
 """Focused tests: initial login credentials during lead admission.
 
 Covers staff-provided vs generated username/password, project validation rules,
-uniqueness, email handling, atomicity, authorization, the Gmail SMTP welcome-email
+uniqueness, email handling, atomicity, authorization, the welcome-email
 integration, and no-plaintext / no-log guarantees. No real network calls.
 """
 from __future__ import annotations

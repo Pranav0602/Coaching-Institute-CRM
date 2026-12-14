@@ -17,10 +17,12 @@ Security posture
   allowlist in ``WELCOME_EMAIL_TEST_RECIPIENTS`` is required; mail goes ONLY
   to those test addresses, never silently to the student's real address. One
   student's credentials per message; no shared-inbox digests.
-* Sender must be a Gmail account address (or configured alias); Gmail SMTP
-  credentials (app password) are read from backend environment. Configuration
-  is validated before sending; failures return a safe, actionable status and
-  never raise into the admission flow.
+* Sender must be on an SES-verified domain (``EMAIL_PROVIDER=ses``, the
+  production path; boto3 uses the host's credential chain - e.g. the
+  Elastic Beanstalk instance role, never env-var keys) or, for the legacy
+  ``smtp`` provider, a configured SMTP account. Configuration is validated
+  before sending; failures return a safe, actionable status and never raise
+  into the admission flow.
 * Email errors never roll back a committed admission.
 
 Exact Graphix wording is preserved; only the four documented placeholders are
@@ -41,6 +43,7 @@ from accounts.services.email_provider import (
     EmailMessage,
     EmailSendResult,
     PROVIDER_CONSOLE,
+    PROVIDER_SES,
     PROVIDER_SMTP,
     get_email_provider,
     sanitize_diagnostic,
@@ -300,7 +303,7 @@ def load_config() -> WelcomeEmailConfig:
         provider=(_setting("EMAIL_PROVIDER", PROVIDER_CONSOLE).strip().lower() or PROVIDER_CONSOLE),
         test_mode=_bool_setting("WELCOME_EMAIL_TEST_MODE", True),
         test_recipients=_split_recipients(getattr(settings, "WELCOME_EMAIL_TEST_RECIPIENTS", "")),
-        # Sender address (Gmail account / alias); backend-only, from environment.
+        # Sender address (SES-verified domain address); backend-only, from environment.
         from_email=_setting("DEFAULT_FROM_EMAIL", "").strip(),
         # Display name defaults to the institute name when empty.
         from_name=_setting("EMAIL_FROM_NAME", "").strip(),
@@ -353,8 +356,8 @@ def send_admission_welcome(
             return WelcomeEmailStatus(
                 status=STATUS_NOT_CONFIGURED, provider=cfg.provider,
                 reason=(
-                    "EMAIL_HOST_USER is not set on the backend. Add the Gmail username "
-                    "(GMAIL_USERNAME) to backend environment configuration; never commit "
+                    "EMAIL_HOST_USER is not set on the backend. Add the SMTP username "
+                    "to backend environment configuration; never commit "
                     "it, and never paste credentials into chat or logs."
                 ),
                 follow_up=_RECOVERY_GUIDANCE, test_mode=cfg.test_mode,
@@ -363,21 +366,37 @@ def send_admission_welcome(
             return WelcomeEmailStatus(
                 status=STATUS_NOT_CONFIGURED, provider=cfg.provider,
                 reason=(
-                    "EMAIL_HOST_PASSWORD is not set on the backend. Add the Gmail app "
-                    "password (GMAIL_APP_PASSWORD, not the account password) to backend "
-                    "environment configuration; never commit it, and never paste "
-                    "credentials into chat or logs."
+                    "EMAIL_HOST_PASSWORD is not set on the backend. Add the SMTP "
+                    "password to backend environment configuration; never commit it, "
+                    "and never paste credentials into chat or logs."
+                ),
+                follow_up=_RECOVERY_GUIDANCE, test_mode=cfg.test_mode,
+            )
+    if cfg.provider == PROVIDER_SES:
+        ses_region = (
+            _setting("AWS_SES_REGION", "").strip() or _setting("AWS_REGION", "").strip()
+        )
+        if not ses_region:
+            return WelcomeEmailStatus(
+                status=STATUS_NOT_CONFIGURED, provider=cfg.provider,
+                reason=(
+                    "No SES region is configured. Set AWS_SES_REGION (the region "
+                    "where your SES domain identity is verified, e.g. ap-southeast-2) "
+                    "in backend environment configuration."
                 ),
                 follow_up=_RECOVERY_GUIDANCE, test_mode=cfg.test_mode,
             )
     if not _validate_sender(cfg.from_email):
+        sender_reason = (
+            "No valid sender address is configured. Set SES_FROM_EMAIL (or "
+            "DEFAULT_FROM_EMAIL) to an address on your SES-verified domain."
+            if cfg.provider == PROVIDER_SES else
+            "No valid sender address is configured. Set DEFAULT_FROM_EMAIL to the "
+            "SMTP account address or a configured alias."
+        )
         return WelcomeEmailStatus(
             status=STATUS_NOT_CONFIGURED, provider=cfg.provider,
-            reason=(
-                "No valid sender address is configured. Set GMAIL_FROM_EMAIL (or "
-                "DEFAULT_FROM_EMAIL) to the Gmail account address or a configured "
-                "alias; otherwise GMAIL_USERNAME must contain a valid Gmail address."
-            ),
+            reason=sender_reason,
             follow_up=_RECOVERY_GUIDANCE, test_mode=cfg.test_mode,
         )
     if not cfg.from_name:
@@ -438,8 +457,12 @@ def send_admission_welcome(
 
     active_provider = provider or get_email_provider(cfg.provider)
 
-    # SECRET: Gmail app password; stripped from any diagnostic. Never logged/returned.
-    smtp_secret = _setting("EMAIL_HOST_PASSWORD", "").strip()
+    # SECRET (smtp provider only): app password; stripped from any diagnostic.
+    # Never logged/returned. SES uses the host credential chain - no secret here.
+    smtp_secret = (
+        _setting("EMAIL_HOST_PASSWORD", "").strip()
+        if cfg.provider == PROVIDER_SMTP else ""
+    )
 
     try:
         result: EmailSendResult = active_provider.send(message)

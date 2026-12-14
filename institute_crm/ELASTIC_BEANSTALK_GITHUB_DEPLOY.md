@@ -92,11 +92,42 @@ ALLOWED_HOSTS=<your-env>.elasticbeanstalk.com,yourdomain.com
 CSRF_TRUSTED_ORIGINS=https://<your-env>.elasticbeanstalk.com,https://yourdomain.com
 DATABASE_URL=postgres://user:password@db-host:5432/dbname
 # ... plus any other vars from institute_crm/.env.example you use in prod
-# (GMAIL_*, FRONTEND_URL, EMAIL_PROVIDER, ...)
+# Email via SES (production): EMAIL_PROVIDER=ses, SES_FROM_EMAIL=
+# no-reply@your-verified-domain.com, AWS_SES_REGION=<ses-region>,
+# AWS_SES_SENDER_EMAIL=<same sender>, WELCOME_EMAIL_ENABLED=true.
+# The EB instance role also needs ses:SendEmail (the SES provider uses
+# boto3's credential chain - no access keys in env vars). Remove any
+# GMAIL_*/EMAIL_HOST_* values. See README "Enable SES sending".
 ```
 
 Use `DATABASE_URL` **or** the split `DB_HOST/DB_NAME/DB_USER/DB_PASSWORD`
 vars — `settings.py` prefers `DATABASE_URL` when set.
+
+#### Email via SES — Beanstalk environment variable changes
+
+Set/replace these environment properties (Configuration → Software):
+
+| Variable | Value | Notes |
+| --- | --- | --- |
+| `EMAIL_PROVIDER` | `ses` | was `smtp` (Gmail). `console` still sends nothing. |
+| `SES_FROM_EMAIL` | `no-reply@<your-verified-domain>` | sender must be on the SES-verified domain. Alias: `DEFAULT_FROM_EMAIL` also works. |
+| `AWS_SES_SENDER_EMAIL` | same sender | also read by `aws_services` notifications (finance receipts, communications). |
+| `AWS_SES_REGION` | `ap-southeast-2` (your SES region) | must be the region where the domain identity is verified; falls back to `AWS_REGION` if unset. |
+| `AWS_REGION` | `ap-southeast-2` | app region — keep equal to the SES region (settings default is `ap-south-1`, so set this explicitly). |
+| `WELCOME_EMAIL_ENABLED` | `true` | required to send admission welcome emails. |
+| `WELCOME_EMAIL_TEST_MODE` | `true` first (+ `WELCOME_EMAIL_TEST_RECIPIENTS=<your inbox>`) | fail-closed test allowlist; set `false` only when ready to email students. |
+| `STUDENT_PORTAL_LOGIN_URL` | `https://<frontend url>` | link in the welcome email. |
+
+**Remove** (no longer used by the SES provider): `GMAIL_USERNAME`,
+`GMAIL_APP_PASSWORD`, `GMAIL_FROM_EMAIL`, `EMAIL_HOST`, `EMAIL_HOST_USER`,
+`EMAIL_HOST_PASSWORD`.
+
+**Not an env var:** grant the environment's **instance role**
+`ses:SendEmail` (IAM → Roles → role from the environment's instance
+profile → inline policy). The SES provider uses boto3's credential chain,
+so no SES/IAM access keys belong in environment properties. If SES is
+still in the account sandbox, only verified recipients receive mail —
+request production access in the SES console before emailing students.
 
 ### 4. Confirm the platform and first deploy
 
