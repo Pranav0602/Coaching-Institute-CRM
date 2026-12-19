@@ -587,12 +587,34 @@ WHATSAPP_MONTHLY_BUDGET_USD = env_str("WHATSAPP_MONTHLY_BUDGET_USD", "0")
 # ---------------------------------------------------------------------------
 # Security headers (applied when running without DEBUG)
 # ---------------------------------------------------------------------------
+# TLS is terminated at the load balancer (Elastic Beanstalk/ALB HTTPS listener,
+# Render edge): it forwards to this app over plain HTTP on port 80/8000. Without
+# trusting its header Django sees an insecure request and, with
+# SECURE_SSL_REDIRECT on, answers 301 to https://<host>/... - which the load
+# balancer hands straight back to the same target, looping ("Network error:
+# Could not reach the API") and failing ELB health checks with a 301 instead of
+# 200. The load balancer sets X-Forwarded-Proto: https on HTTPS requests, so
+# trust it: Django then treats those requests as secure and does not redirect.
+# This must not live inside `if not DEBUG` - the block below is skipped entirely
+# when DEBUG=True in the EB environment, silently dropping the trust.
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+# ELB/EB health checks are plain-HTTP probes sent directly to the target; they
+# carry no X-Forwarded-Proto: https, so the proxy header alone never stops them
+# being 301'd. Exempt the probe paths (and "/" - Elastic Beanstalk's default
+# health-check URL) from the HTTPS redirect so they answer 200/503 directly.
+# Patterns are matched against the path with the leading "/" stripped.
+SECURE_REDIRECT_EXEMPT = [
+    r"^healthz/?$",
+    r"^health/?$",
+    r"^readyz/?$",
+    r"^ready/?$",
+    r"^$",
+]
 if not DEBUG:
     SECURE_SSL_REDIRECT = env_bool("SECURE_SSL_REDIRECT", default=True)
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
     SECURE_CONTENT_TYPE_NOSNIFF = True
-    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
     X_FRAME_OPTIONS = "DENY"
 
 # ---------------------------------------------------------------------------
