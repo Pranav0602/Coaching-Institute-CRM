@@ -109,11 +109,82 @@ if not DEBUG and SECRET_KEY == _INSECURE_SECRET_KEY:
         "Generate one with: python -c \"import secrets;print(secrets.token_urlsafe(64))\""
     )
 
+def _instance_private_ip() -> str:
+    """Best-effort private IPv4 of this host (Elastic Beanstalk health checks).
+
+    EB's health checker requests the instance by private IP, so Django sees
+    ``Host: 172.31.x.x`` and rejects it (``DisallowedHost``) unless that IP
+    is in ``ALLOWED_HOSTS``. The IP changes whenever an instance is replaced,
+    so hardcoding it in env config breaks on the next instance rotation.
+    Only attempted when an EB/EC2 hint is present (``/opt/elasticbeanstalk``,
+    EC2-style ``ip-*`` hostname, ``AWS_EXECUTION_ENV``, or the opt-in
+    ``EB_INCLUDE_INSTANCE_IP=true``), so local dev pays no network timeout.
+    Tries local hostname resolution first (on EB it resolves to the private
+    IP), then the EC2 metadata service (IMDSv2 token, v1 fallback). Every
+    failure returns ``""`` — startup must never block or fail on this.
+    """
+    import socket
+    import urllib.request
+
+    try:
+        hostname = socket.gethostname()
+    except Exception:  # noqa: BLE001 - best-effort only
+        hostname = ""
+    on_eb = (
+        os.path.isdir("/opt/elasticbeanstalk")
+        or hostname.startswith("ip-")
+        or "elasticbeanstalk" in os.environ.get("AWS_EXECUTION_ENV", "").lower()
+        or os.environ.get("EB_INCLUDE_INSTANCE_IP", "").strip().lower()
+        in {"1", "true", "yes", "on"}
+    )
+    if not on_eb:
+        return ""
+
+    def _valid_ipv4(value: str) -> str:
+        parts = value.split(".")
+        if len(parts) == 4 and all(p.isdigit() and 0 <= int(p) <= 255 for p in parts):
+            return value
+        return ""
+
+    try:
+        ip = _valid_ipv4(socket.gethostbyname(hostname).strip())
+        if ip:
+            return ip
+    except Exception:  # noqa: BLE001 - fall through to metadata service
+        pass
+
+    base = "http://169.254.169.254/latest"
+    headers: dict[str, str] = {}
+    try:
+        token_request = urllib.request.Request(
+            f"{base}/api/token",
+            method="PUT",
+            headers={"X-aws-ec2-metadata-token-ttl-seconds": "60"},
+        )
+        with urllib.request.urlopen(token_request, timeout=1) as response:
+            headers["X-aws-ec2-metadata-token"] = (
+                response.read().decode("utf-8", "replace").strip()
+            )
+    except Exception:  # noqa: BLE001 - IMDSv1 fallback below
+        pass
+    try:
+        request = urllib.request.Request(f"{base}/meta-data/local-ipv4", headers=headers)
+        with urllib.request.urlopen(request, timeout=1) as response:
+            return _valid_ipv4(response.read().decode("utf-8", "replace").strip())
+    except Exception:  # noqa: BLE001 - best-effort only
+        return ""
+
+
 ALLOWED_HOSTS = env_list("ALLOWED_HOSTS", "localhost,127.0.0.1,[::1]")
 # Render provides RENDER_EXTERNAL_HOSTNAME automatically — include it without manual env edit
 _render_host = env_str("RENDER_EXTERNAL_HOSTNAME", default="")
 if _render_host and _render_host not in ALLOWED_HOSTS:
     ALLOWED_HOSTS.append(_render_host)
+# EB health checks hit the instance by private IP (changes on instance
+# replacement) — include this instance's IP dynamically; see helper above.
+_instance_ip = _instance_private_ip()
+if _instance_ip and _instance_ip not in ALLOWED_HOSTS:
+    ALLOWED_HOSTS.append(_instance_ip)
 if not DEBUG and ("*" in ALLOWED_HOSTS or not ALLOWED_HOSTS):
     raise ImproperlyConfigured(
         "ALLOWED_HOSTS must list explicit hostnames when DEBUG=False; wildcards are not allowed."

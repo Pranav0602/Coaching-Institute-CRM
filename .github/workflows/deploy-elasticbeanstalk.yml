@@ -36,7 +36,11 @@ env:
   AWS_REGION: ${{ vars.AWS_REGION }}
   EB_APPLICATION_NAME: ${{ vars.EB_APPLICATION_NAME }}
   EB_ENVIRONMENT_NAME: ${{ vars.EB_ENVIRONMENT_NAME }}
-  VERSION_LABEL: github-${{ github.sha }}
+  # Unique per dispatch/re-run: re-running the workflow for the same SHA
+  # (manual redeploy) must not reuse the previous run's label, or
+  # create-application-version fails with "already exists" (exit 254)
+  # before the environment is ever updated.
+  VERSION_LABEL: github-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
 
 jobs:
   deploy:
