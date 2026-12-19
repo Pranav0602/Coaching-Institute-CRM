@@ -5,6 +5,10 @@ never appear in results, errors, or logs.
 """
 from __future__ import annotations
 
+import io
+import json
+import urllib.error
+
 from django.test import SimpleTestCase, override_settings
 
 from accounts.services.email_provider import (
@@ -110,6 +114,33 @@ class ResendProviderTests(SimpleTestCase):
         self.assertFalse(result.ok)
         self.assertNotIn(TEST_KEY, result.error_message or "")
         self.assertNotIn("hunter2", result.error_message or "")
+
+    def test_http_error_body_name_and_message_surface(self):
+        # Real Resend 403s carry their actionable text in the JSON body, not
+        # in str(HTTPError) ("HTTP Error 403: Forbidden").
+        body = json.dumps({
+            "statusCode": 403,
+            "name": "validation_error",
+            "message": "The graphixtechcrm.com domain is not verified.",
+        }).encode("utf-8")
+        exc = urllib.error.HTTPError(
+            "https://api.resend.com/emails", 403, "Forbidden", None, io.BytesIO(body)
+        )
+        transport = _FakeTransport(exc=exc)
+        result = ResendEmailProvider(api_key=TEST_KEY, transport=transport).send(_message())
+        self.assertFalse(result.ok)
+        self.assertEqual(result.error_code, "validation_error")
+        self.assertIn("domain is not verified", result.error_message or "")
+        self.assertNotIn(TEST_KEY, result.error_message or "")
+
+    def test_http_error_without_json_body_falls_back_to_status_code(self):
+        exc = urllib.error.HTTPError(
+            "https://api.resend.com/emails", 403, "Forbidden", None, io.BytesIO(b"")
+        )
+        transport = _FakeTransport(exc=exc)
+        result = ResendEmailProvider(api_key=TEST_KEY, transport=transport).send(_message())
+        self.assertFalse(result.ok)
+        self.assertEqual(result.error_code, "403")
 
     def test_missing_message_id_is_not_sent(self):
         transport = _FakeTransport(response={})

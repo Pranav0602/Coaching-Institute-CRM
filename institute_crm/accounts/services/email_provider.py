@@ -283,33 +283,65 @@ def _resend_default_transport(payload: dict, api_key: str, timeout: float) -> di
     return json.loads(body) if body.strip() else {}
 
 
-def _resend_error_code(exc: BaseException) -> str:
-    """Extract a Resend error name from an exception, if present.
+def _resend_error_details(
+    exc: BaseException, *, secrets: tuple[str, ...] = ()
+) -> tuple[str, str]:
+    """Extract (error_code, safe_message) from a Resend transport failure.
 
     Handles the shapes seen at this boundary: a ``response`` dict with an
-    SES-style ``Error.Code`` or a Resend-style ``name``, a ``code`` attribute,
-    and ``urllib.error.HTTPError`` whose JSON body carries Resend's
-    ``{"name": ..., "message": ..., "statusCode": ...}`` error shape.
+    SES-style ``Error.Code``/``Error.Message`` or a Resend-style
+    ``name``/``message``, a ``code`` attribute, and
+    ``urllib.error.HTTPError`` whose body carries Resend's JSON error shape
+    (``{"statusCode": ..., "name": ..., "message": ...}``). `str(HTTPError)`
+    alone is just ``"HTTP Error 403: Forbidden"`` — the actionable Resend
+    message lives in the body, so it is read (once) and sanitized here.
+    Returns ``("", "")`` when nothing usable is present; callers fall back
+    to the exception type/message. Never raises, never leaks a secret.
     """
     response = getattr(exc, "response", None)
     if isinstance(response, dict):
-        code = (response.get("Error") or {}).get("Code") or response.get("name")
-        if code:
-            return str(code)
+        err = response.get("Error") or {}
+        code = err.get("Code") or response.get("name")
+        message = err.get("Message") or response.get("message")
+        return (
+            str(code) if code else "",
+            sanitize_diagnostic(message, secrets=secrets) if message else "",
+        )
+
+    fallback_code = ""
     code = getattr(exc, "code", None)
     if isinstance(code, str) and code:
-        return code
+        fallback_code = code
+    elif isinstance(code, int):
+        fallback_code = str(code)
+
     read = getattr(exc, "read", None)
     if callable(read):
         try:
             import json
 
-            parsed = json.loads(exc.read().decode("utf-8", errors="replace"))
-            if isinstance(parsed, dict) and parsed.get("name"):
-                return str(parsed["name"])
+            raw = exc.read()
+            text = (
+                raw.decode("utf-8", errors="replace")
+                if isinstance(raw, (bytes, bytearray))
+                else str(raw or "")
+            )
+            if text.strip():
+                try:
+                    parsed = json.loads(text)
+                except ValueError:
+                    parsed = None
+                if isinstance(parsed, dict):
+                    err_code = parsed.get("name") or parsed.get("statusCode")
+                    return (
+                        str(err_code) if err_code else fallback_code,
+                        sanitize_diagnostic(parsed.get("message"), secrets=secrets),
+                    )
+                # Non-JSON body: surface it sanitized rather than dropping it.
+                return fallback_code, sanitize_diagnostic(text, secrets=secrets)
         except Exception:  # noqa: BLE001 - best-effort diagnostics only
             pass
-    return ""
+    return fallback_code, ""
 
 
 class ResendEmailProvider(EmailProvider):
@@ -387,8 +419,13 @@ class ResendEmailProvider(EmailProvider):
             )
         except Exception as exc:  # noqa: BLE001 - provider boundary: sanitize & swallow
             # SECRET (Resend API key): stripped from diagnostics; never logged/returned.
-            safe = sanitize_diagnostic(exc, secrets=(api_key,))
-            code = _resend_error_code(exc) or type(exc).__name__
+            # Prefer Resend's own error name/message from the HTTP body
+            # (e.g. validation_error "domain is not verified") over the bare
+            # "HTTP Error 403: Forbidden" that str(HTTPError) gives.
+            code, safe = _resend_error_details(exc, secrets=(api_key,))
+            if not safe:
+                safe = sanitize_diagnostic(exc, secrets=(api_key,))
+            code = code or type(exc).__name__
             logger.warning(
                 "Resend delivery failed provider=%s code=%s recipients=%d from_domain=%s "
                 "detail=%s",
