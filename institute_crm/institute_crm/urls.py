@@ -50,8 +50,14 @@ urlpatterns = [
     path("admin/", admin.site.urls),
 
     # Operational probes (unauthenticated, no data exposure)
+    # Canonical ELB/Render paths are /healthz/ and /readyz/ (see render.yaml,
+    # health_views.py, frontend/mobile clients). /health/ and /ready/ are
+    # aliases so an ELB health check configured with either spelling hits 200
+    # instead of 404 and flapping the target unhealthy.
     path("healthz/", HealthView.as_view(), name="healthz"),
+    path("health/", HealthView.as_view(), name="health"),
     path("readyz/", ReadinessView.as_view(), name="readyz"),
+    path("ready/", ReadinessView.as_view(), name="ready"),
 
     # Core API Endpoints (v1)
     path("api/v1/accounts/", include("accounts.urls")),
