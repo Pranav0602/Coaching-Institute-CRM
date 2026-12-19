@@ -295,6 +295,10 @@ def _resend_default_transport(payload: dict, api_key: str, timeout: float) -> di
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
             "Accept": "application/json",
+            # Resend's edge rejects requests without a User-Agent (403 /
+            # Cloudflare 1010); urllib's default "Python-urllib" signature
+            # is a common trigger, so send an explicit product UA.
+            "User-Agent": "institute-crm/1.0",
         },
     )
     try:
@@ -339,7 +343,9 @@ def _resend_error_details(
                 err_code = parsed.get("name") or parsed.get("statusCode") or fallback
                 return (
                     str(err_code),
-                    sanitize_diagnostic(parsed.get("message"), secrets=secrets),
+                    sanitize_diagnostic(
+                        parsed.get("message") or parsed.get("error"), secrets=secrets
+                    ),
                 )
             return fallback, sanitize_diagnostic(captured_body, secrets=secrets)
         return fallback, ""
@@ -348,7 +354,7 @@ def _resend_error_details(
     if isinstance(response, dict):
         err = response.get("Error") or {}
         code = err.get("Code") or response.get("name")
-        message = err.get("Message") or response.get("message")
+        message = err.get("Message") or response.get("message") or response.get("error")
         return (
             str(code) if code else "",
             sanitize_diagnostic(message, secrets=secrets) if message else "",
@@ -381,7 +387,9 @@ def _resend_error_details(
                     err_code = parsed.get("name") or parsed.get("statusCode")
                     return (
                         str(err_code) if err_code else fallback_code,
-                        sanitize_diagnostic(parsed.get("message"), secrets=secrets),
+                        sanitize_diagnostic(
+                            parsed.get("message") or parsed.get("error"), secrets=secrets
+                        ),
                     )
                 # Non-JSON body: surface it sanitized rather than dropping it.
                 return fallback_code, sanitize_diagnostic(text, secrets=secrets)

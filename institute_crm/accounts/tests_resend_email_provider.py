@@ -163,6 +163,52 @@ class ResendProviderTests(SimpleTestCase):
         self.assertEqual(result.error_code, "validation_error")
         self.assertIn("domain is not verified", result.error_message or "")
 
+    def test_http_error_body_error_key_variant_surfaces(self):
+        # Some Resend 403s use {"error": "...", "statusCode": 403} with no
+        # name/message keys (resend-node#538) — the message must still surface.
+        body = json.dumps({
+            "statusCode": 403,
+            "error": "Not authorized to send emails from graphixtechcrm.com",
+        }).encode("utf-8")
+        exc = urllib.error.HTTPError(
+            "https://api.resend.com/emails", 403, "Forbidden", None, io.BytesIO(body)
+        )
+        transport = _FakeTransport(exc=exc)
+        result = ResendEmailProvider(api_key=TEST_KEY, transport=transport).send(_message())
+        self.assertFalse(result.ok)
+        self.assertEqual(result.error_code, "403")
+        self.assertIn("Not authorized to send emails", result.error_message or "")
+
+    def test_default_transport_sends_user_agent_header(self):
+        # Resend's edge can 403 requests without a User-Agent (Cloudflare
+        # 1010), and urllib's default Python-urllib signature is a trigger.
+        from unittest.mock import patch
+
+        captured = {}
+
+        class _FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return b'{"id": "resend-msg-9"}'
+
+        def fake_urlopen(request, timeout=None):
+            captured["headers"] = {
+                k.lower(): v for k, v in request.header_items()
+            }
+            return _FakeResponse()
+
+        provider = ResendEmailProvider(api_key=TEST_KEY)  # default transport
+        with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            result = provider.send(_message())
+        self.assertTrue(result.ok)
+        self.assertEqual(result.provider_message_id, "resend-msg-9")
+        self.assertIn("institute-crm", captured["headers"].get("user-agent", ""))
+
     def test_missing_message_id_is_not_sent(self):
         transport = _FakeTransport(response={})
         result = ResendEmailProvider(api_key=TEST_KEY, transport=transport).send(_message())
