@@ -14,6 +14,15 @@ provider is chosen by ``settings.EMAIL_PROVIDER``:
   boto3 resolves credentials from the default chain (on Elastic Beanstalk,
   the instance role, which needs ``ses:SendEmail`` only - never put SES or
   IAM keys in env vars). This is the production provider.
+* ``resend`` - send via the Resend HTTP API (``POST https://api.resend.com/emails``,
+  stdlib HTTPS, no SDK dependency). Interim production provider while Amazon
+  SES production access is pending: the sender must belong to a domain
+  verified in Resend (or Resend's ``onboarding@resend.dev`` test sender,
+  which can only deliver to the Resend account owner). The API key comes
+  ONLY from backend settings/environment (``settings.RESEND_API_KEY``);
+  never logged, echoed in errors, or written to tracked files. Flip
+  ``EMAIL_PROVIDER`` back to ``ses`` once SES access is granted - no code
+  change needed.
 * ``smtp`` - send through Django's configured email backend (retained for
   local development / legacy setups, e.g. Gmail SMTP or SES SMTP
   credentials). Host/credentials come ONLY from backend settings/environment
@@ -24,7 +33,7 @@ provider is chosen by ``settings.EMAIL_PROVIDER``:
 
 Sending is only attempted when ``settings.WELCOME_EMAIL_ENABLED`` is true, the
 caller (``WelcomeEmailService``) has validated configuration, and (for
-``smtp``) credentials are present. Nothing here ever makes a network call in
+``smtp`` / ``resend``) credentials are present. Nothing here ever makes a network call in
 tests; providers are injected/mocked. No real email is sent without
 credentials/configuration.
 
@@ -48,6 +57,10 @@ logger = logging.getLogger("institute_crm.accounts.email")
 PROVIDER_CONSOLE = "console"
 PROVIDER_SMTP = "smtp"
 PROVIDER_SES = "ses"
+PROVIDER_RESEND = "resend"
+
+#: Resend send endpoint. Stdlib HTTPS only - no SDK dependency to install/pin.
+RESEND_API_URL = "https://api.resend.com/emails"
 
 #: Safe, actionable guidance shown when a message cannot be delivered. Never
 #: contains a secret; staff are pointed at the existing account-recovery flow.
@@ -245,6 +258,147 @@ def _ses_error_code(exc: BaseException) -> str:
     return ""
 
 
+def _resend_default_transport(payload: dict, api_key: str, timeout: float) -> dict:
+    """POST ``payload`` to the Resend API (stdlib HTTPS). Returns parsed JSON.
+
+    Raises on HTTP/network failure; the provider boundary maps and sanitizes
+    every error. The payload may contain a one-time credential - never log it.
+    """
+    import json
+    import urllib.request
+
+    data = json.dumps(payload).encode("utf-8")
+    request = urllib.request.Request(
+        RESEND_API_URL,
+        data=data,
+        method="POST",
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        },
+    )
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        body = response.read().decode("utf-8", errors="replace")
+    return json.loads(body) if body.strip() else {}
+
+
+def _resend_error_code(exc: BaseException) -> str:
+    """Extract a Resend error name from an exception, if present.
+
+    Handles the shapes seen at this boundary: a ``response`` dict with an
+    SES-style ``Error.Code`` or a Resend-style ``name``, a ``code`` attribute,
+    and ``urllib.error.HTTPError`` whose JSON body carries Resend's
+    ``{"name": ..., "message": ..., "statusCode": ...}`` error shape.
+    """
+    response = getattr(exc, "response", None)
+    if isinstance(response, dict):
+        code = (response.get("Error") or {}).get("Code") or response.get("name")
+        if code:
+            return str(code)
+    code = getattr(exc, "code", None)
+    if isinstance(code, str) and code:
+        return code
+    read = getattr(exc, "read", None)
+    if callable(read):
+        try:
+            import json
+
+            parsed = json.loads(exc.read().decode("utf-8", errors="replace"))
+            if isinstance(parsed, dict) and parsed.get("name"):
+                return str(parsed["name"])
+        except Exception:  # noqa: BLE001 - best-effort diagnostics only
+            pass
+    return ""
+
+
+class ResendEmailProvider(EmailProvider):
+    """Send via the Resend HTTP API - interim provider until SES production access.
+
+    The ``From`` address must be on a domain verified in Resend (Resend
+    dashboard > Domains), or be Resend's ``onboarding@resend.dev`` test
+    sender (owner-only delivery). The API key (``settings.RESEND_API_KEY``)
+    is read ONLY from backend settings/environment; it is sent as a Bearer
+    token and never logged, returned, or echoed in errors. All provider
+    errors are caught at this boundary and returned as a sanitized
+    :class:`EmailSendResult` (Resend error name included, e.g.
+    ``validation_error`` when the sender domain is not verified).
+
+    ``transport`` is injectable for tests so no network call is ever made
+    there; the default transport is stdlib HTTPS (no SDK dependency).
+    """
+
+    name = PROVIDER_RESEND
+
+    def __init__(self, api_key=None, *, transport=None, timeout=None):
+        self._api_key = api_key
+        self._transport = transport
+        self._timeout = timeout
+
+    def _key(self) -> str:
+        if self._api_key is not None:
+            return str(self._api_key).strip()
+        from django.conf import settings
+
+        return str(getattr(settings, "RESEND_API_KEY", "") or "").strip()
+
+    def _timeout_seconds(self) -> float:
+        if self._timeout is not None:
+            return self._timeout
+        from django.conf import settings
+
+        try:
+            return float(getattr(settings, "EMAIL_TIMEOUT", 10) or 10)
+        except (TypeError, ValueError):
+            return 10
+
+    def send(self, message: EmailMessage) -> EmailSendResult:
+        api_key = self._key()
+        if not api_key:
+            return EmailSendResult(
+                ok=False, provider=self.name, error_code="not_configured",
+                error_message=(
+                    "RESEND_API_KEY is not configured on the backend. "
+                    "No mail was attempted."
+                ),
+            )
+
+        payload: dict[str, object] = {
+            "from": _format_from(message.from_name, message.from_email),
+            "to": list(message.to),
+            "subject": message.subject,
+            "html": message.html,
+            "text": message.text,
+        }
+        if message.headers:
+            payload["headers"] = dict(message.headers)
+
+        transport = self._transport or _resend_default_transport
+        try:
+            response = transport(payload, api_key, self._timeout_seconds())
+            message_id = (response or {}).get("id") if isinstance(response, dict) else None
+            if not message_id:
+                return EmailSendResult(
+                    ok=False, provider=self.name, error_code="not_sent",
+                    error_message="Resend API returned no message id.",
+                )
+            return EmailSendResult(
+                ok=True, provider=self.name, provider_message_id=str(message_id),
+            )
+        except Exception as exc:  # noqa: BLE001 - provider boundary: sanitize & swallow
+            # SECRET (Resend API key): stripped from diagnostics; never logged/returned.
+            safe = sanitize_diagnostic(exc, secrets=(api_key,))
+            code = _resend_error_code(exc) or type(exc).__name__
+            logger.warning(
+                "Resend delivery failed provider=%s code=%s recipients=%d from_domain=%s "
+                "detail=%s",
+                self.name, code, len(message.to), _domain_of(message.from_email), safe,
+            )
+            return EmailSendResult(
+                ok=False, provider=self.name, error_code=code, error_message=safe,
+            )
+
+
 class SMTPEmailProvider(EmailProvider):
     """Send through Django's configured email backend (SMTP).
 
@@ -325,6 +479,8 @@ def get_email_provider(provider_name: str | None) -> EmailProvider:
     name = (provider_name or PROVIDER_CONSOLE).strip().lower()
     if name == PROVIDER_SES:
         return SESEmailProvider()
+    if name == PROVIDER_RESEND:
+        return ResendEmailProvider()
     if name == PROVIDER_SMTP:
         return SMTPEmailProvider()
     return ConsoleEmailProvider()

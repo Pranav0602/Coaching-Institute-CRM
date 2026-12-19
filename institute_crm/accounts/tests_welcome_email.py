@@ -217,6 +217,28 @@ class WelcomeConfigTests(TransactionTestCase):
         self.assertIn("AWS_SES_REGION", status.reason)
         self.assertEqual(provider.calls, 0)
 
+    def test_missing_resend_api_key(self):
+        provider = FakeProvider()
+        with override_settings(RESEND_API_KEY=""):
+            status = send_admission_welcome(
+                student_name="A", reg_no="R", username="u", temporary_password="p",
+                student_email="a@x.com", config=self._cfg(provider="resend"), provider=provider,
+            )
+        self.assertEqual(status.status, STATUS_NOT_CONFIGURED)
+        self.assertIn("RESEND_API_KEY", status.reason)
+        self.assertEqual(provider.calls, 0)
+
+    def test_missing_resend_sender_references_verified_domain(self):
+        provider = FakeProvider()
+        with override_settings(RESEND_API_KEY="re_test_key_0000000000000000"):
+            status = send_admission_welcome(
+                student_name="A", reg_no="R", username="u", temporary_password="p",
+                student_email="a@x.com", config=self._cfg(provider="resend", from_email=""), provider=provider,
+            )
+        self.assertEqual(status.status, STATUS_NOT_CONFIGURED)
+        self.assertIn("RESEND_FROM_EMAIL", status.reason)
+        self.assertEqual(provider.calls, 0)
+
     def test_missing_portal_url_config(self):
         provider = FakeProvider()
         status = send_admission_welcome(
@@ -259,6 +281,20 @@ class WelcomeConfigTests(TransactionTestCase):
             )
         self.assertEqual(status.status, STATUS_FAILED)
         self.assertNotIn(app_pw, status.reason or "")
+        self.assertNotIn(pw, status.reason or "")
+        self.assertIsNotNone(status.follow_up)
+
+    def test_resend_provider_error_does_not_leak_key_or_password(self):
+        api_key = "re_test_supersecretKEY123456"
+        pw = "TempP@ssw0rd!xyz"
+        provider = FakeProvider(raise_exc=RuntimeError(f"provider exploded key={api_key} pw={pw}"))
+        with override_settings(RESEND_API_KEY=api_key):
+            status = send_admission_welcome(
+                student_name="A", reg_no="R", username="u", temporary_password=pw,
+                student_email="a@x.com", config=self._cfg(provider="resend"), provider=provider,
+            )
+        self.assertEqual(status.status, STATUS_FAILED)
+        self.assertNotIn(api_key, status.reason or "")
         self.assertNotIn(pw, status.reason or "")
         self.assertIsNotNone(status.follow_up)
 

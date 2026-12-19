@@ -550,7 +550,10 @@ SECURE_HSTS_PRELOAD = env_bool("SECURE_HSTS_PRELOAD", default=False)
 # Production delivery is the SES API provider (EMAIL_PROVIDER=ses): boto3
 # ses:SendEmail, credentials from the host chain (Elastic Beanstalk instance
 # role needs ses:SendEmail). The sender must be on an SES-verified domain in
-# AWS_SES_REGION. Django's SMTP backend below is only used by the legacy
+# AWS_SES_REGION. UNTIL SES production access is granted, EMAIL_PROVIDER=resend
+# sends via the Resend HTTP API instead (sender on a Resend-verified domain;
+# RESEND_API_KEY below) - flip EMAIL_PROVIDER back to "ses" when SES is approved,
+# no code change needed. Django's SMTP backend below is only used by the legacy
 # EMAIL_PROVIDER=smtp path (local dev / Gmail / SES SMTP credentials).
 EMAIL_BACKEND = env_str("EMAIL_BACKEND", "django.core.mail.backends.smtp.EmailBackend")
 EMAIL_HOST = env_str("EMAIL_HOST", "")
@@ -568,12 +571,22 @@ EMAIL_HOST_PASSWORD = env_str("EMAIL_HOST_PASSWORD", "") or env_str("GMAIL_APP_P
 # SES: region where the sending domain identity is verified. Falls back to
 # AWS_REGION (above); set explicitly on Elastic Beanstalk to the SES region.
 AWS_SES_REGION = env_str("AWS_SES_REGION", "") or AWS_REGION
+# Resend (interim provider, EMAIL_PROVIDER=resend): RESEND_API_KEY is a SECRET
+# (``re_...``) - read ONLY from the backend environment; never commit, log, or
+# expose it. RESEND_FROM_EMAIL must be on a domain verified in Resend (or
+# onboarding@resend.dev for owner-only test sends). When switching back to SES,
+# clear RESEND_FROM_EMAIL (or point it at the SES-verified sender).
+RESEND_API_KEY = env_str("RESEND_API_KEY", "")
+RESEND_FROM_EMAIL = env_str("RESEND_FROM_EMAIL", "").strip()
 # Sender address for outgoing mail; read from the environment. For SES this
-# must be an address on the verified domain, e.g. no-reply@verified-domain.
-# Precedence: SES_FROM_EMAIL > AWS_SES_SENDER_EMAIL (also read by
-# aws_services notification service) > DEFAULT_FROM_EMAIL > GMAIL_FROM_EMAIL.
+# must be an address on the verified domain, e.g. no-reply@verified-domain;
+# for Resend, an address on a Resend-verified domain.
+# Precedence: RESEND_FROM_EMAIL > SES_FROM_EMAIL > AWS_SES_SENDER_EMAIL (also
+# read by aws_services notification service) > DEFAULT_FROM_EMAIL >
+# GMAIL_FROM_EMAIL.
 DEFAULT_FROM_EMAIL = (
-    env_str("SES_FROM_EMAIL", "").strip()
+    RESEND_FROM_EMAIL
+    or env_str("SES_FROM_EMAIL", "").strip()
     or env_str("AWS_SES_SENDER_EMAIL", "").strip()
     or env_str("DEFAULT_FROM_EMAIL", "").strip()
     or env_str("GMAIL_FROM_EMAIL", "").strip()
@@ -584,8 +597,10 @@ EMAIL_FROM_NAME = env_str("EMAIL_FROM_NAME", "")
 #
 # NOTHING sends by default. A welcome email goes out only when WELCOME_EMAIL_ENABLED=true
 # AND a provider is configured. EMAIL_PROVIDER=console (default) does sanitized local
-# logging with no network and no secrets; EMAIL_PROVIDER=ses sends via the SES API;
-# EMAIL_PROVIDER=smtp sends through the Django SMTP backend above.
+# logging with no network and no secrets; EMAIL_PROVIDER=ses sends via the SES API
+# (production, once SES access is granted); EMAIL_PROVIDER=resend sends via the
+# Resend HTTP API (interim, until SES production access); EMAIL_PROVIDER=smtp
+# sends through the Django SMTP backend above.
 EMAIL_PROVIDER = env_str("EMAIL_PROVIDER", "console").strip().lower() or "console"
 WELCOME_EMAIL_ENABLED = env_bool("WELCOME_EMAIL_ENABLED", default=False)
 # Test mode (default ON) is fail closed: mail goes ONLY to explicit allowlisted test

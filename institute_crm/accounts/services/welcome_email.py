@@ -19,7 +19,9 @@ Security posture
   student's credentials per message; no shared-inbox digests.
 * Sender must be on an SES-verified domain (``EMAIL_PROVIDER=ses``, the
   production path; boto3 uses the host's credential chain - e.g. the
-  Elastic Beanstalk instance role, never env-var keys) or, for the legacy
+  Elastic Beanstalk instance role, never env-var keys), on a Resend-verified
+  domain (``EMAIL_PROVIDER=resend``, interim path while SES production
+  access is pending; key from ``RESEND_API_KEY`` env only), or, for the legacy
   ``smtp`` provider, a configured SMTP account. Configuration is validated
   before sending; failures return a safe, actionable status and never raise
   into the admission flow.
@@ -43,6 +45,7 @@ from accounts.services.email_provider import (
     EmailMessage,
     EmailSendResult,
     PROVIDER_CONSOLE,
+    PROVIDER_RESEND,
     PROVIDER_SES,
     PROVIDER_SMTP,
     get_email_provider,
@@ -372,6 +375,17 @@ def send_admission_welcome(
                 ),
                 follow_up=_RECOVERY_GUIDANCE, test_mode=cfg.test_mode,
             )
+    if cfg.provider == PROVIDER_RESEND:
+        if not _setting("RESEND_API_KEY", "").strip():
+            return WelcomeEmailStatus(
+                status=STATUS_NOT_CONFIGURED, provider=cfg.provider,
+                reason=(
+                    "RESEND_API_KEY is not set on the backend. Add the Resend API "
+                    "key to backend environment configuration; never commit it, "
+                    "and never paste credentials into chat or logs."
+                ),
+                follow_up=_RECOVERY_GUIDANCE, test_mode=cfg.test_mode,
+            )
     if cfg.provider == PROVIDER_SES:
         ses_region = (
             _setting("AWS_SES_REGION", "").strip() or _setting("AWS_REGION", "").strip()
@@ -391,6 +405,11 @@ def send_admission_welcome(
             "No valid sender address is configured. Set SES_FROM_EMAIL (or "
             "DEFAULT_FROM_EMAIL) to an address on your SES-verified domain."
             if cfg.provider == PROVIDER_SES else
+            "No valid sender address is configured. Set RESEND_FROM_EMAIL (or "
+            "DEFAULT_FROM_EMAIL) to an address on a domain verified in Resend "
+            "(Resend dashboard > Domains), or onboarding@resend.dev for an "
+            "owner-only test send."
+            if cfg.provider == PROVIDER_RESEND else
             "No valid sender address is configured. Set DEFAULT_FROM_EMAIL to the "
             "SMTP account address or a configured alias."
         )
@@ -457,18 +476,21 @@ def send_admission_welcome(
 
     active_provider = provider or get_email_provider(cfg.provider)
 
-    # SECRET (smtp provider only): app password; stripped from any diagnostic.
-    # Never logged/returned. SES uses the host credential chain - no secret here.
-    smtp_secret = (
+    # SECRET (smtp/resend providers only): API key / app password; stripped
+    # from any diagnostic. Never logged/returned. SES uses the host credential
+    # chain - no secret here.
+    provider_secret = (
         _setting("EMAIL_HOST_PASSWORD", "").strip()
-        if cfg.provider == PROVIDER_SMTP else ""
+        if cfg.provider == PROVIDER_SMTP else
+        _setting("RESEND_API_KEY", "").strip()
+        if cfg.provider == PROVIDER_RESEND else ""
     )
 
     try:
         result: EmailSendResult = active_provider.send(message)
     except Exception as exc:  # noqa: BLE001 - provider boundary: never propagate
         safe = sanitize_diagnostic(
-            exc, secrets=(smtp_secret, temporary_password, ctx.username, *recipients)
+            exc, secrets=(provider_secret, temporary_password, ctx.username, *recipients)
         )
         logger.warning(
             "welcome_email delivery failed provider=%s code=%s recipients=%d detail=%s",
@@ -487,7 +509,7 @@ def send_admission_welcome(
         )
 
     safe_reason = sanitize_diagnostic(
-        result.error_message, secrets=(smtp_secret, temporary_password, ctx.username, *recipients)
+        result.error_message, secrets=(provider_secret, temporary_password, ctx.username, *recipients)
     )
     return WelcomeEmailStatus(
         status=STATUS_FAILED, provider=result.provider,
