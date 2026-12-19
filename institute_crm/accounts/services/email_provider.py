@@ -258,13 +258,32 @@ def _ses_error_code(exc: BaseException) -> str:
     return ""
 
 
+class _ResendTransportError(Exception):
+    """HTTP failure from the Resend API, with the response body captured.
+
+    The body is read inside the transport, while the response stream is
+    still open — by the time a bare ``HTTPError`` reaches the provider's
+    exception handler its stream may no longer be readable, which would
+    lose Resend's actionable ``{"name": ..., "message": ...}`` error. The
+    body may echo request fragments; callers must sanitize before logging.
+    """
+
+    def __init__(self, status_code: int, body: str):
+        super().__init__(f"Resend HTTP {status_code}")
+        self.status_code = status_code
+        self.body = body
+
+
 def _resend_default_transport(payload: dict, api_key: str, timeout: float) -> dict:
     """POST ``payload`` to the Resend API (stdlib HTTPS). Returns parsed JSON.
 
-    Raises on HTTP/network failure; the provider boundary maps and sanitizes
-    every error. The payload may contain a one-time credential - never log it.
+    Raises ``_ResendTransportError`` on HTTP failure (body captured) and the
+    raw ``URLError`` on network failure; the provider boundary maps and
+    sanitizes every error. The payload may contain a one-time credential -
+    never log it.
     """
     import json
+    import urllib.error
     import urllib.request
 
     data = json.dumps(payload).encode("utf-8")
@@ -278,8 +297,15 @@ def _resend_default_transport(payload: dict, api_key: str, timeout: float) -> di
             "Accept": "application/json",
         },
     )
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        body = response.read().decode("utf-8", errors="replace")
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            body = response.read().decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as exc:
+        try:
+            error_body = exc.read().decode("utf-8", errors="replace")
+        except Exception:  # noqa: BLE001 - stream may already be consumed
+            error_body = ""
+        raise _ResendTransportError(exc.code, error_body) from None
     return json.loads(body) if body.strip() else {}
 
 
@@ -298,6 +324,26 @@ def _resend_error_details(
     Returns ``("", "")`` when nothing usable is present; callers fall back
     to the exception type/message. Never raises, never leaks a secret.
     """
+    # Transport-captured body (see _ResendTransportError): the reliable path.
+    captured_body = getattr(exc, "body", None)
+    if isinstance(captured_body, str):
+        fallback = str(getattr(exc, "status_code", "") or "")
+        if captured_body.strip():
+            try:
+                import json
+
+                parsed = json.loads(captured_body)
+            except ValueError:
+                parsed = None
+            if isinstance(parsed, dict):
+                err_code = parsed.get("name") or parsed.get("statusCode") or fallback
+                return (
+                    str(err_code),
+                    sanitize_diagnostic(parsed.get("message"), secrets=secrets),
+                )
+            return fallback, sanitize_diagnostic(captured_body, secrets=secrets)
+        return fallback, ""
+
     response = getattr(exc, "response", None)
     if isinstance(response, dict):
         err = response.get("Error") or {}

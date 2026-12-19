@@ -142,6 +142,27 @@ class ResendProviderTests(SimpleTestCase):
         self.assertFalse(result.ok)
         self.assertEqual(result.error_code, "403")
 
+    def test_default_transport_captures_http_error_body(self):
+        # End-to-end through the real transport: the JSON error body must be
+        # captured while the response stream is open and surface as the
+        # provider error — this is the production 403 path.
+        from unittest.mock import patch
+
+        body = json.dumps({
+            "statusCode": 403,
+            "name": "validation_error",
+            "message": "The graphixtechcrm.com domain is not verified.",
+        }).encode("utf-8")
+        err = urllib.error.HTTPError(
+            "https://api.resend.com/emails", 403, "Forbidden", None, io.BytesIO(body)
+        )
+        provider = ResendEmailProvider(api_key=TEST_KEY)  # default transport
+        with patch("urllib.request.urlopen", side_effect=err):
+            result = provider.send(_message())
+        self.assertFalse(result.ok)
+        self.assertEqual(result.error_code, "validation_error")
+        self.assertIn("domain is not verified", result.error_message or "")
+
     def test_missing_message_id_is_not_sent(self):
         transport = _FakeTransport(response={})
         result = ResendEmailProvider(api_key=TEST_KEY, transport=transport).send(_message())
