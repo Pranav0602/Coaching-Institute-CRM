@@ -297,6 +297,30 @@ class HRStaffManagementTests(APITestCase):
         }, format="json")
         self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.data)
 
+    def test_super_admin_can_create_branch_admin(self):
+        branch_admin_role = make_role(Role.BRANCH_ADMIN, "Branch Admin")
+        self.client.force_authenticate(self.super)
+        res = self.client.post("/api/v1/accounts/users/", {
+            "username": "newbadmin", "email": "newbadmin@x.com", "first_name": "B", "last_name": "A",
+            "role": str(branch_admin_role.pk), "branch": str(self.other.pk), "password": "Str0ng!Passw0rd",
+        }, format="json")
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.data)
+        from accounts.models import User
+        u = User.objects.get(username="newbadmin")
+        self.assertEqual(u.role_code, Role.BRANCH_ADMIN)
+        self.assertEqual(u.branch_id, self.other.pk)
+
+    def test_branch_admin_cannot_create_branch_admin(self):
+        branch_admin_role = make_role(Role.BRANCH_ADMIN, "Branch Admin")
+        self.client.force_authenticate(self.admin)
+        res = self.client.post("/api/v1/accounts/users/", {
+            "username": "peeradmin", "email": "peeradmin@x.com", "first_name": "P", "last_name": "A",
+            "role": str(branch_admin_role.pk), "password": "Str0ng!Passw0rd",
+        }, format="json")
+        self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN, res.data)
+        from accounts.models import User
+        self.assertFalse(User.objects.filter(username="peeradmin").exists())
+
     def test_hr_in_staff_role_filtering(self):
         self.client.force_authenticate(self.admin)
         res = self.client.get("/api/v1/accounts/users/", {"staff_only": "true"})

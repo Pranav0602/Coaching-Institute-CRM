@@ -158,6 +158,11 @@ export const TeachersPage = () => {
   const updateFilter = (field, value) => setFilters((current) => ({ ...current, [field]: value }));
   const clearFilters = () => setFilters({ search: '', branch: [], role: '', status: '' });
 
+  // Only a Super Admin may create a Branch Admin account (mirrors the backend
+  // rule in UserService.create_user); other managers still see existing
+  // branch admins in the directory but cannot mint new admin accounts.
+  const creatableRoles = roles.filter((r) => isSuperAdmin || r.code !== ROLES.BRANCH_ADMIN);
+
   const title = isSuperAdmin ? 'Staff Members' : 'Teachers & Staff';
   const subtitle = `Add and manage staff accounts${isSuperAdmin ? ' across branches' : ' for your branch'}.`;
 
@@ -236,7 +241,7 @@ export const TeachersPage = () => {
       <TextField required fullWidth label="Username" value={form.username} onChange={updateForm('username')} helperText="Used by this staff member to sign in." />
       <TextField required fullWidth type="email" label="Email" value={form.email} onChange={updateForm('email')} />
       <TextField fullWidth label="Phone" value={form.phone} onChange={updateForm('phone')} />
-      <TextField required select fullWidth label="Role" value={form.role} onChange={updateForm('role')}>{roles.map((role) => <MenuItem key={role.id} value={role.id}>{role.name}</MenuItem>)}</TextField>
+      <TextField required select fullWidth label="Role" value={form.role} onChange={updateForm('role')}>{creatableRoles.map((role) => <MenuItem key={role.id} value={role.id}>{role.name}</MenuItem>)}</TextField>
       {isSuperAdmin && <TextField select fullWidth label="Branch" value={form.branch} onChange={updateForm('branch')}><MenuItem value="">No branch</MenuItem>{branches.map((b) => <MenuItem key={b.id} value={b.id}>{b.name}</MenuItem>)}</TextField>}
       <TextField required fullWidth type="password" label="Temporary password" value={form.password} onChange={updateForm('password')} helperText="At least 8 characters." />
     </Stack></DialogContent><DialogActions><Button onClick={closeAddDialog} disabled={saving}>Cancel</Button><Button variant="contained" onClick={addStaff} disabled={saving}>{saving ? 'Adding…' : 'Add staff'}</Button></DialogActions></Dialog>

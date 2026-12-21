@@ -351,9 +351,11 @@ class UserService:
     def create_user(*, actor: User, data: dict[str, Any], ip_address: str | None = None) -> User:
         """Create a staff or student account.
 
-        Administrators may create any role. A receptionist may create student accounts
-        only, and those are pinned to the receptionist's own branch. A branch admin's
-        new users are likewise pinned to their own branch.
+        Administrators may create any role except that admin-role accounts
+        (``SUPER_ADMIN`` / ``BRANCH_ADMIN``) may only be minted by a super admin.
+        A receptionist may create student accounts only, and those are pinned to
+        the receptionist's own branch. A branch admin's new users are likewise
+        pinned to their own branch.
         """
         if not (actor.is_admin_role or actor.role_code == Role.RECEPTIONIST):
             raise PermissionDeniedError("Only administrators can create user accounts.")
@@ -381,6 +383,19 @@ class UserService:
                     )
             payload["role"] = role
             payload["branch"] = actor.branch
+
+        # Admin-role accounts may only be minted by a super admin. Mirrors the
+        # update_user guard (only a super admin may reassign role/branch): a
+        # branch admin must not be able to create a peer BRANCH_ADMIN - or a
+        # SUPER_ADMIN - in their branch via direct API calls.
+        target_role_code = getattr(role, "code", role)
+        if target_role_code in Role.ADMIN_ROLES and not (
+            actor.is_superuser or actor.role_code == Role.SUPER_ADMIN
+        ):
+            raise PermissionDeniedError(
+                "Only a super administrator can create administrator accounts.",
+                code="admin_role_creation_forbidden",
+            )
 
         if actor.role_code == Role.BRANCH_ADMIN:
             if not actor.branch_id:

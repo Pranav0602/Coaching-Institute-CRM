@@ -1,5 +1,9 @@
 // Pure staff-list filtering, shared by the page and tests.
-export const STAFF_ROLES = ['TEACHER', 'ADMISSION_COUNSELOR', 'ACCOUNTANT', 'RECEPTIONIST', 'HR'];
+// Staff directory scope. BRANCH_ADMIN is included so a Super Admin can see and
+// create branch administrators here (the backend allows only Super Admins to
+// create admin-role accounts; TeachersPage hides that option for other actors).
+// SUPER_ADMIN stays out: it is branchless and never part of a branch roster.
+export const STAFF_ROLES = ['TEACHER', 'ADMISSION_COUNSELOR', 'ACCOUNTANT', 'RECEPTIONIST', 'HR', 'BRANCH_ADMIN'];
 
 const toArray = (value) => (Array.isArray(value) ? value : value ? [value] : []);
 
