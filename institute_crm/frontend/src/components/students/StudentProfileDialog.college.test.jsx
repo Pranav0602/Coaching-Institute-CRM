@@ -33,6 +33,7 @@ describe('StudentProfileDialog College Name', () => {
 
   it('displays saved College Name label in details view', async () => {
     render(<StudentProfileDialog open row={row} onClose={() => {}} onUpdated={() => {}} />);
+    fireEvent.click(screen.getByRole('tab', { name: /Academics & Attendance/i }));
     expect(screen.getByText('College Name')).toBeTruthy();
     expect(screen.getByText('MIT')).toBeTruthy();
   });

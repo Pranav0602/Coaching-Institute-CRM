@@ -3,7 +3,7 @@ import { SimplePage } from './PageLayout';
 import api, { unwrapList } from '../services/api';
 import { useAuth, ROLES } from '../context/AuthContext';
 import { useBranch } from '../context/BranchContext';
-import { Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, TextField, Typography } from '@mui/material';
+import { Button, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, TextField, Typography } from '@mui/material';
 
 const fmtMoney = (value) =>
   value === null || value === undefined || value === ''
@@ -132,18 +132,24 @@ export const FinancePage = () => {
         error={error}
         errorDetail={errorDetail}
         onRetry={fetchPayments}
+        searchable
+        headerActions={canWrite ? (
+          <Button variant="contained" onClick={() => { setRecordOpen(true); setRecordError(null); setRecordForm({ student_id: '', installment_id: '', amount: '', payment_mode: 'UPI', reference_number: '' }); }}>Record payment</Button>
+        ) : null}
         tableTitle="Recent payments"
         columns={[
-          { key: 'student_name', label: 'Student' },
-          { key: 'amount', label: 'Amount' },
+          { key: 'student_name', label: 'Student', sortable: true },
+          { key: 'amount', label: 'Amount', sortable: true, getSortValue: (row) => row._amount },
           { key: 'payment_mode', label: 'Mode' },
           { key: 'reference_number', label: 'Reference' },
           { key: 'receipt', label: 'Receipt' },
-          { key: 'payment_date', label: 'Date' },
+          { key: 'payment_date', label: 'Date', sortable: true, getSortValue: (row) => row._date },
           ...(canWrite ? [{ key: 'actions', label: '' }] : []),
         ]}
         rows={payments.map((p) => ({
           ...p,
+          _amount: Number(p.amount || 0),
+          _date: p.payment_date || '',
           amount: fmtMoney(p.amount),
           reference_number: p.reference_number || '—',
           receipt: p.receipt?.receipt_number || '—',
@@ -152,11 +158,6 @@ export const FinancePage = () => {
         }))}
         emptyMessage="No payments recorded yet."
       />
-      {canWrite && (
-        <Box sx={{ px: 2, pb: 2 }}>
-          <Button variant="contained" onClick={() => { setRecordOpen(true); setRecordError(null); setRecordForm({ student_id: '', installment_id: '', amount: '', payment_mode: 'UPI', reference_number: '' }); }}>Record payment</Button>
-        </Box>
-      )}
 
       <Dialog open={recordOpen} onClose={() => !recordSaving && setRecordOpen(false)} maxWidth="xs" fullWidth>
         <DialogTitle>Record payment</DialogTitle>

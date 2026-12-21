@@ -45,6 +45,7 @@ describe('StudentProfileDialog fee accuracy + refresh', () => {
 
   it('shows mutually consistent Agreed / Billed Fee, Fees Paid, Pending Balance', () => {
     render(<StudentProfileDialog open row={row} onClose={() => {}} onUpdated={() => {}} />);
+    fireEvent.click(screen.getByRole('tab', { name: /Fee Plan/i }));
     expect(screen.getByText('Agreed / Billed Fee')).toBeTruthy();
     expect(screen.getByText('₹12,000')).toBeTruthy();
     expect(screen.getByText('Fees Paid')).toBeTruthy();
@@ -55,6 +56,7 @@ describe('StudentProfileDialog fee accuracy + refresh', () => {
 
   it('renders updated server profile/fee summary when row refreshes without stale snapshot', () => {
     const { rerender } = render(<StudentProfileDialog open row={row} onClose={() => {}} onUpdated={() => {}} />);
+    fireEvent.click(screen.getByRole('tab', { name: /Fee Plan/i }));
     expect(screen.getByText('₹9,500')).toBeTruthy();
     const updated = {
       ...row,

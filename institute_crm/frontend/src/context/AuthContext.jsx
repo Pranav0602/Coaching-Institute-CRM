@@ -35,7 +35,25 @@ export const AuthProvider = ({ children }) => {
     const savedRole = localStorage.getItem('active_role');
     return savedRole || (user?.role_code || ROLES.SUPER_ADMIN);
   });
-  const [themeMode, setThemeMode] = useState('dark');
+  const [themeMode, setThemeMode] = useState(() => {
+    try {
+      const saved = localStorage.getItem('theme_mode');
+      return saved === 'light' || saved === 'dark' ? saved : 'dark';
+    } catch {
+      return 'dark';
+    }
+  });
+
+  // Keep index.css custom properties in sync with the MUI theme: CSS keys off
+  // the `data-theme` attribute (not the OS colour scheme), so Light/Dark here
+  // always matches what AuthContext selected.
+  useEffect(() => {
+    try {
+      document.documentElement.setAttribute('data-theme', themeMode);
+      document.documentElement.style.colorScheme = themeMode;
+      localStorage.setItem('theme_mode', themeMode);
+    } catch { /* non-DOM environment (tests) */ }
+  }, [themeMode]);
 
   // The server-assigned role is authoritative. Keep activeRole mirrored to it
   // so no stale/testing role can linger after login or page reload.

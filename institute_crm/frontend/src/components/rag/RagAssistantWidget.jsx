@@ -132,15 +132,15 @@ export const RagAssistantWidget = ({ onOpenEnquiry }) => {
       };
 
       setMessages((prev) => [...prev, assistantMessage]);
-    } catch (err) {
+    } catch {
+      // Offline/API-error fallback: clearly labelled in the UI as NOT a live
+      // RAG answer (no fake confidence score or citations).
       const fallbackMessage = {
         id: (Date.now() + 1).toString(),
         sender: 'assistant',
-        text: "Based on institute policies: Courses include Comprehensive Full-Stack and Data Engineering batches. Fee installments can be split into 3 monthly terms. Minimum 75% attendance is required for exam certification.",
-        confidence: 0.85,
-        citations: [
-          { title: 'Academic Regulations & FAQ', excerpt: 'Standard attendance & fee policies.' },
-        ],
+        isFallback: true,
+        text: "The AI service is unavailable right now, so this is a general offline note — not a live knowledge-base answer. Generally: fee installments can be split into monthly terms, and minimum 75% attendance is required for exam certification. Please retry or contact the institute office for confirmed details.",
+        citations: [],
         timestamp: new Date(),
       };
       setMessages((prev) => [...prev, fallbackMessage]);
@@ -211,7 +211,8 @@ export const RagAssistantWidget = ({ onOpenEnquiry }) => {
             overflow: 'hidden',
             backdropFilter: 'blur(16px)',
             backgroundColor: 'background.paper',
-            border: '1px solid rgba(255, 255, 255, 0.12)',
+            border: '1px solid',
+            borderColor: 'divider',
             boxShadow: '0 20px 48px rgba(0, 0, 0, 0.35)',
           }}
         >
@@ -223,7 +224,8 @@ export const RagAssistantWidget = ({ onOpenEnquiry }) => {
               alignItems: 'center',
               justifyContent: 'space-between',
               background: 'linear-gradient(135deg, rgba(99, 102, 241, 0.2) 0%, rgba(16, 185, 129, 0.15) 100%)',
-              borderBottom: '1px solid rgba(255, 255, 255, 0.08)',
+              borderBottom: '1px solid',
+              borderColor: 'divider',
             }}
           >
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
@@ -287,19 +289,28 @@ export const RagAssistantWidget = ({ onOpenEnquiry }) => {
                     maxWidth: '85%',
                     p: 1.8,
                     borderRadius: msg.sender === 'user' ? '18px 18px 4px 18px' : '18px 18px 18px 4px',
-                    bgcolor: msg.sender === 'user' ? 'primary.main' : 'rgba(255, 255, 255, 0.05)',
-                    color: msg.sender === 'user' ? '#fff' : 'text.primary',
-                    border: msg.sender === 'assistant' ? '1px solid rgba(255, 255, 255, 0.08)' : 'none',
+                    bgcolor: msg.sender === 'user' ? 'primary.main' : 'action.hover',
+                    color: msg.sender === 'user' ? 'primary.contrastText' : 'text.primary',
+                    border: (theme) => (msg.sender === 'assistant' ? `1px solid ${theme.palette.divider}` : 'none'),
                     boxShadow: msg.sender === 'user' ? '0 4px 12px rgba(99, 102, 241, 0.3)' : 'none',
                   }}
                 >
+                  {msg.isFallback && (
+                    <Chip
+                      size="small"
+                      color="warning"
+                      variant="outlined"
+                      label="Offline fallback — not a live RAG answer"
+                      sx={{ mb: 1, fontSize: '0.68rem', height: 20 }}
+                    />
+                  )}
                   <Typography variant="body2" sx={{ whiteSpace: 'pre-line', lineHeight: 1.5 }}>
                     {msg.text}
                   </Typography>
 
                   {/* Citations section */}
                   {msg.citations && msg.citations.length > 0 && (
-                    <Box sx={{ mt: 1.5, pt: 1, borderTop: '1px solid rgba(255, 255, 255, 0.08)' }}>
+                    <Box sx={{ mt: 1.5, pt: 1, borderTop: '1px solid', borderColor: 'divider' }}>
                       <Button
                         size="small"
                         startIcon={<MenuBook sx={{ fontSize: 14 }} />}
@@ -318,8 +329,9 @@ export const RagAssistantWidget = ({ onOpenEnquiry }) => {
                               sx={{
                                 p: 1,
                                 borderRadius: 1.5,
-                                bgcolor: 'rgba(0, 0, 0, 0.2)',
-                                border: '1px solid rgba(255, 255, 255, 0.04)',
+                                bgcolor: 'background.paper',
+                                border: '1px solid',
+                                borderColor: 'divider',
                               }}
                             >
                               <Typography variant="caption" sx={{ fontWeight: 700, display: 'block', color: 'primary.light' }}>
@@ -389,7 +401,7 @@ export const RagAssistantWidget = ({ onOpenEnquiry }) => {
                 gap: 1,
               }}
             >
-              <Typography variant="caption" sx={{ color: 'rgba(255, 255, 255, 0.85)', fontSize: '0.72rem' }}>
+              <Typography variant="caption" sx={{ color: 'text.primary', fontSize: '0.72rem' }}>
                 Ready to enroll or book a counseling session?
               </Typography>
               <Button
@@ -414,7 +426,7 @@ export const RagAssistantWidget = ({ onOpenEnquiry }) => {
             </Box>
           )}
 
-          <Divider sx={{ borderColor: 'rgba(255, 255, 255, 0.08)' }} />
+          <Divider sx={{ borderColor: 'divider' }} />
 
           {/* Input Box */}
           <Box
@@ -436,7 +448,7 @@ export const RagAssistantWidget = ({ onOpenEnquiry }) => {
                 '& .MuiOutlinedInput-root': {
                   borderRadius: 3,
                   fontSize: '0.85rem',
-                  bgcolor: 'rgba(255, 255, 255, 0.03)',
+                  bgcolor: 'action.hover',
                 },
               }}
             />

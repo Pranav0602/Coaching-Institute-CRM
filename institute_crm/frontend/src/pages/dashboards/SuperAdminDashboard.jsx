@@ -1,9 +1,9 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
-  Grid, Card, CardContent, Typography, Box, Button, Chip, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Paper, LinearProgress
+  Grid, Card, CardContent, Typography, Box, Button, Chip, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Paper, LinearProgress, Skeleton
 } from '@mui/material';
 import {
-  People, School, AttachMoney, TrendingUp, Group, ArrowUpward
+  People, School, AttachMoney, TrendingUp, Business
 } from '@mui/icons-material';
 import { Line, Bar } from 'react-chartjs-2';
 import {
@@ -12,11 +12,13 @@ import {
 import api, { unwrapData } from '../../services/api';
 import { useBranch } from '../../context/BranchContext';
 import { Alert } from '@mui/material';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
+import { STAGE_COLORS, normalizeStage } from '../../constants/pipeline';
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, BarElement, Title, Tooltip, Legend);
 
 export const SuperAdminDashboard = () => {
+  const navigate = useNavigate();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -56,11 +58,20 @@ export const SuperAdminDashboard = () => {
 
   if (branchesLoading || loading) {
     return (
-      <Box sx={{ py: 4 }}>
-        <LinearProgress />
-        <Typography variant="body2" color="text.secondary" sx={{ ml: 2 }}>
-          Loading dashboard data…
-        </Typography>
+      <Box sx={{ py: 2 }}>
+        <Skeleton variant="text" width={340} height={44} />
+        <Skeleton variant="text" width={260} height={24} sx={{ mb: 3 }} />
+        <Grid container spacing={2.5}>
+          {[0, 1, 2, 3].map((i) => (
+            <Grid item xs={12} sm={6} md={3} key={i}>
+              <Card><CardContent>
+                <Skeleton variant="text" width="55%" height={20} />
+                <Skeleton variant="text" width="70%" height={48} />
+                <Skeleton variant="text" width="45%" height={18} />
+              </CardContent></Card>
+            </Grid>
+          ))}
+        </Grid>
       </Box>
     );
   }
@@ -79,6 +90,10 @@ export const SuperAdminDashboard = () => {
   const cards = data?.cards || {};
   const branchPerformance = data?.charts?.branch_performance || [];
   const recentActivity = data?.charts?.recent_activity || [];
+  const leadFunnel = data?.charts?.lead_funnel || [];
+  const overdueFees = Number(cards.overdue_fees || 0);
+  const pendingFees = Number(cards.pending_fees || 0);
+  const funnelMax = Math.max(1, ...leadFunnel.map((row) => Number(row.count || 0)));
 
   const lineChartData = {
     labels: data?.charts?.growth_and_revenue?.map((d) => d.month) || [],
@@ -119,15 +134,37 @@ export const SuperAdminDashboard = () => {
         </Box>
         <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
           <Button size="small" variant="outlined" onClick={fetchDashboard} disabled={loading}>Refresh</Button>
-          <Chip icon={<ArrowUpward />} label="System Status: Healthy (AWS US-EAST-1)" color="success" variant="outlined" />
+          <Chip
+            icon={<Business />}
+            label={selectedBranch ? `Live branch scope — ${selectedBranch.name}` : 'Live branch scope'}
+            color="success"
+            variant="outlined"
+          />
         </Box>
       </Box>
       {error && <Alert severity="error" sx={{ mb: 2 }} action={<Button color="inherit" size="small" onClick={fetchDashboard}>Retry</Button>}>{error}</Alert>}
 
+      {!error && (overdueFees > 0 || pendingFees > 0) && (
+        <Alert
+          severity={overdueFees > 0 ? 'warning' : 'info'}
+          sx={{ mb: 3 }}
+          action={(
+            <Box sx={{ display: 'flex', gap: 1 }}>
+              <Button color="inherit" size="small" component={Link} to="/finance">Review fees</Button>
+              <Button color="inherit" size="small" component={Link} to="/leads">Open pipeline</Button>
+            </Box>
+          )}
+        >
+          {overdueFees > 0
+            ? `Action needed: ₹${overdueFees.toLocaleString()} in overdue fees at ${selectedBranch?.name || 'this branch'}.`
+            : `₹${pendingFees.toLocaleString()} in pending fees${selectedBranch ? ` at ${selectedBranch.name}` : ''} — ${cards.open_leads ?? 0} open lead(s) in the pipeline.`}
+        </Alert>
+      )}
+
       {/* KPI Cards */}
       <Grid container spacing={2.5} sx={{ mb: 4 }}>
         <Grid item xs={12} sm={6} md={3}>
-          <Card sx={{ background: 'linear-gradient(135deg, rgba(99,102,241,0.15) 0%, rgba(99,102,241,0.05) 100%)' }}>
+          <Card onClick={() => navigate('/students')} sx={{ cursor: 'pointer', height: '100%', '&:hover': { borderColor: 'primary.main' }, background: 'linear-gradient(135deg, rgba(99,102,241,0.15) 0%, rgba(99,102,241,0.05) 100%)' }}>
             <CardContent>
               <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 1 }}>
                 <Typography color="text.secondary" variant="body2" sx={{ fontWeight: 600 }}>Total Students</Typography>
@@ -142,7 +179,7 @@ export const SuperAdminDashboard = () => {
         </Grid>
 
         <Grid item xs={12} sm={6} md={3}>
-          <Card sx={{ background: 'linear-gradient(135deg, rgba(16,185,129,0.15) 0%, rgba(16,185,129,0.05) 100%)' }}>
+          <Card onClick={() => navigate('/finance')} sx={{ cursor: 'pointer', height: '100%', '&:hover': { borderColor: 'success.main' }, background: 'linear-gradient(135deg, rgba(16,185,129,0.15) 0%, rgba(16,185,129,0.05) 100%)' }}>
             <CardContent>
               <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 1 }}>
                 <Typography color="text.secondary" variant="body2" sx={{ fontWeight: 600 }}>Total Revenue</Typography>
@@ -157,7 +194,7 @@ export const SuperAdminDashboard = () => {
         </Grid>
 
         <Grid item xs={12} sm={6} md={3}>
-          <Card sx={{ background: 'linear-gradient(135deg, rgba(245,158,11,0.15) 0%, rgba(245,158,11,0.05) 100%)' }}>
+          <Card onClick={() => navigate('/batches')} sx={{ cursor: 'pointer', height: '100%', '&:hover': { borderColor: 'warning.main' }, background: 'linear-gradient(135deg, rgba(245,158,11,0.15) 0%, rgba(245,158,11,0.05) 100%)' }}>
             <CardContent>
               <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 1 }}>
                 <Typography color="text.secondary" variant="body2" sx={{ fontWeight: 600 }}>Today Attendance</Typography>
@@ -178,7 +215,7 @@ export const SuperAdminDashboard = () => {
         </Grid>
 
         <Grid item xs={12} sm={6} md={3}>
-          <Card sx={{ background: 'linear-gradient(135deg, rgba(59,130,246,0.15) 0%, rgba(59,130,246,0.05) 100%)' }}>
+          <Card onClick={() => navigate('/batches')} sx={{ cursor: 'pointer', height: '100%', '&:hover': { borderColor: 'info.main' }, background: 'linear-gradient(135deg, rgba(59,130,246,0.15) 0%, rgba(59,130,246,0.05) 100%)' }}>
             <CardContent>
               <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 1 }}>
                 <Typography color="text.secondary" variant="body2" sx={{ fontWeight: 600 }}>Active Batches</Typography>
@@ -227,6 +264,45 @@ export const SuperAdminDashboard = () => {
           </Card>
         </Grid>
       </Grid>
+
+      {/* Lead funnel: each stage links into the filtered pipeline board */}
+      {leadFunnel.length > 0 && (
+        <Card sx={{ p: 2.5, mb: 4 }}>
+          <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
+            <Typography variant="h6">Lead Pipeline Funnel{selectedBranch ? ` — ${selectedBranch.name}` : ''}</Typography>
+            <Button size="small" component={Link} to="/leads">Open Board →</Button>
+          </Box>
+          <Grid container spacing={2}>
+            {leadFunnel.map((row) => {
+              const stage = normalizeStage(row.stage);
+              const count = Number(row.count || 0);
+              return (
+                <Grid item xs={12} sm={6} md={4} key={stage}>
+                  <Box
+                    component={Button}
+                    onClick={() => navigate(`/leads?stage=${encodeURIComponent(stage)}`)}
+                    sx={{
+                      display: 'block', width: '100%', textAlign: 'left', textTransform: 'none',
+                      color: 'text.primary', p: 1.5, border: '1px solid', borderColor: 'divider',
+                      borderRadius: 2, '&:hover': { borderColor: 'primary.main', bgcolor: 'action.hover' },
+                    }}
+                  >
+                    <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 1 }}>
+                      <Typography variant="body2" sx={{ fontWeight: 600 }}>{stage}</Typography>
+                      <Typography variant="body2" sx={{ fontWeight: 800 }}>{count}</Typography>
+                    </Box>
+                    <LinearProgress
+                      variant="determinate"
+                      value={Math.round((count / funnelMax) * 100)}
+                      sx={{ height: 8, borderRadius: 4, bgcolor: 'action.hover', '& .MuiLinearProgress-bar': { bgcolor: STAGE_COLORS[stage] || 'primary.main' } }}
+                    />
+                  </Box>
+                </Grid>
+              );
+            })}
+          </Grid>
+        </Card>
+      )}
 
       {/* Recent Activity: scoped to the selected branch */}
       <Card sx={{ p: 2.5, mb: 3 }}>

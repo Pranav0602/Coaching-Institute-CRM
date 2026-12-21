@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
 import {
-  Card, Typography, Chip, Stack, Box, Button,
+  Card, Typography, Chip, Stack, Box, Button, IconButton,
   FormControl, InputLabel, Select, MenuItem
 } from '@mui/material';
-import { Phone, Storefront, Groups, BookmarkAdded, MenuBook } from '@mui/icons-material';
-import { PIPELINE_STAGES } from '../../constants/pipeline';
+import { Phone, Storefront, Groups, BookmarkAdded, MenuBook, DeleteOutline } from '@mui/icons-material';
+import { PIPELINE_STAGES, normalizeStage } from '../../constants/pipeline';
 import api, { unwrapList } from '../../services/api';
 import { SyllabusViewerDrawer } from '../syllabus/SyllabusViewerDrawer';
 
@@ -18,6 +18,7 @@ export const LeadCard = ({
   onAssignBatch = () => {},
   onConvert = () => {},
   onViewSyllabus,
+  onDelete,
 }) => {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [course, setCourse] = useState(null);
@@ -72,9 +73,16 @@ export const LeadCard = ({
   return (
     <>
       <Card sx={{ p: 2, borderLeft: `4px solid ${stageColor}`, height: '100%', display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-        <Box>
-          <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>{lead.name}</Typography>
-          <Typography variant="caption" color="text.secondary">{lead.email}</Typography>
+        <Box sx={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 1 }}>
+          <Box>
+            <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>{lead.name}</Typography>
+            <Typography variant="caption" color="text.secondary">{lead.email}</Typography>
+          </Box>
+          {onDelete && (
+            <IconButton size="small" color="error" aria-label={`Delete ${lead.name}`} onClick={() => onDelete(lead)}>
+              <DeleteOutline fontSize="small" />
+            </IconButton>
+          )}
         </Box>
 
         <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
@@ -122,7 +130,7 @@ export const LeadCard = ({
           <FormControl fullWidth size="small">
             <InputLabel sx={{ fontSize: '0.75rem' }}>Move Stage</InputLabel>
             <Select
-              value={currentStage}
+              value={normalizeStage(currentStage || lead.stage)}
               label="Move Stage"
               size="small"
               sx={{ fontSize: '0.8rem', height: 34 }}
@@ -135,12 +143,12 @@ export const LeadCard = ({
           </FormControl>
           <Button
             size="small"
-            variant={currentStage === 'Admitted' ? 'contained' : 'outlined'}
-            color={currentStage === 'Admitted' ? 'success' : 'primary'}
-            disabled={currentStage === 'Admitted'}
+            variant={normalizeStage(currentStage) === 'Admitted' ? 'contained' : 'outlined'}
+            color={normalizeStage(currentStage) === 'Admitted' ? 'success' : 'primary'}
+            disabled={normalizeStage(currentStage) === 'Admitted'}
             onClick={() => onConvert(lead)}
           >
-            {currentStage === 'Admitted' ? 'Admitted' : 'Convert'}
+            {normalizeStage(currentStage) === 'Admitted' ? 'Admitted' : 'Convert'}
           </Button>
         </Box>
       </Card>

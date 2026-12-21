@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import {
   Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions,
-  DialogContent, DialogTitle, Divider, Grid, MenuItem, Stack, TextField, Typography,
+  DialogContent, DialogTitle, Divider, Drawer, Grid, IconButton, MenuItem, Stack,
+  Tab, Tabs, TextField, Typography,
 } from '@mui/material';
 import Edit from '@mui/icons-material/Edit';
 import Print from '@mui/icons-material/Print';
@@ -74,6 +75,7 @@ export const StudentProfileDialog = ({ open, row, onClose, onUpdated, batches: b
 
   const [attendance, setAttendance] = useState(null);
   const [loadingAttendance, setLoadingAttendance] = useState(false);
+  const [tab, setTab] = useState('overview');
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
@@ -104,6 +106,7 @@ export const StudentProfileDialog = ({ open, row, onClose, onUpdated, batches: b
 
   useEffect(() => {
     if (!open || !user?.id) return undefined;
+    setTab('overview');
     setEditing(false);
     setError(null);
     setNotice(null);
@@ -320,22 +323,36 @@ export const StudentProfileDialog = ({ open, row, onClose, onUpdated, batches: b
   const guardianRelation = profile?.guardian_relationship || profile?.guardian?.relationship;
 
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth>
-      <DialogTitle sx={{ fontWeight: 800, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
+    <Drawer
+      anchor="right"
+      open={open}
+      onClose={onClose}
+      PaperProps={{ sx: { width: { xs: '100%', sm: 720 }, maxWidth: '100vw', display: 'flex', flexDirection: 'column' } }}
+    >
+      <Box sx={{ fontWeight: 800, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, p: 2, pb: 1, borderBottom: '1px solid', borderColor: 'divider' }}>
         <Box>
           {row?.full_name || 'Student Profile'}
           <Chip size="small" label={user?.is_active === false ? 'Inactive' : 'Active'} color={user?.is_active === false ? 'default' : 'success'} sx={{ ml: 1.5 }} />
         </Box>
-        <Stack direction="row" spacing={1}>
+        <Stack direction="row" spacing={1} alignItems="center">
           <Button size="small" startIcon={<Print />} onClick={handlePrint}>ID Card</Button>
           {canEdit && (editing ? (
             <Button size="small" startIcon={<Close />} onClick={() => { setEditing(false); setError(null); }} disabled={saving}>Cancel</Button>
           ) : (
             <Button size="small" startIcon={<Edit />} onClick={() => { setEditing(true); setNotice(null); }}>Edit Student Profile</Button>
           ))}
+          <IconButton size="small" aria-label="Close profile" onClick={onClose}><Close fontSize="small" /></IconButton>
         </Stack>
-      </DialogTitle>
-      <DialogContent dividers>
+      </Box>
+      {!editing && (
+        <Tabs value={tab} onChange={(_, value) => setTab(value)} variant="scrollable" scrollButtons="auto" aria-label="Student profile sections" sx={{ px: 1, borderBottom: '1px solid', borderColor: 'divider' }}>
+          <Tab value="overview" label="Overview" />
+          <Tab value="academics" label="Academics & Attendance" />
+          <Tab value="fees" label="Fee Plan" />
+          <Tab value="placement" label="Placement" />
+        </Tabs>
+      )}
+      <Box sx={{ flexGrow: 1, overflowY: 'auto', p: 3 }}>
         {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
         {notice && <Alert severity="success" sx={{ mb: 2 }}>{notice}</Alert>}
 
@@ -396,6 +413,7 @@ export const StudentProfileDialog = ({ open, row, onClose, onUpdated, batches: b
           </Box>
         ) : (
           <>
+            {tab === 'overview' && (<>
             <SectionTitle>Personal information</SectionTitle>
             <Grid container spacing={1.5}>
               <InfoRow label="Full Name" value={row?.full_name} />
@@ -417,7 +435,8 @@ export const StudentProfileDialog = ({ open, row, onClose, onUpdated, batches: b
               <InfoRow label="Relationship" value={guardianRelation} />
             </Grid>
 
-            <Divider sx={{ my: 2 }} />
+            </>)}
+            {tab === 'academics' && (<>
             <SectionTitle>Academic enrollment</SectionTitle>
             <Grid container spacing={1.5}>
               <InfoRow label="Course" value={profile?.course_title} />
@@ -481,8 +500,9 @@ export const StudentProfileDialog = ({ open, row, onClose, onUpdated, batches: b
               </Box>
             )}
 
+            </>)}
+            {tab === 'placement' && (<>
             {/* Placement section */}
-            <Divider sx={{ my: 2 }} />
             <SectionTitle>Placement</SectionTitle>
             {placementNotice && <Alert severity="info" sx={{ mb: 1 }}>{placementNotice}</Alert>}
             {!placementEditing ? (
@@ -567,8 +587,9 @@ export const StudentProfileDialog = ({ open, row, onClose, onUpdated, batches: b
               </Grid>
             )}
 
+            </>)}
+            {tab === 'fees' && (<>
             {/* Installment schedule (already-registered student); read-only for students/parents */}
-            <Divider sx={{ my: 2 }} />
             <InstallmentScheduleSection
               studentId={user?.id}
               agreedFee={profile?.agreed_fee ?? fee.agreed_fee ?? 0}
@@ -590,10 +611,11 @@ export const StudentProfileDialog = ({ open, row, onClose, onUpdated, batches: b
               <InfoRow label="Fee Status" value={profile?.fee_status ?? fee.fee_status} />
               {profile?.fee_notes && <InfoRow label="Fee Notes" value={profile.fee_notes} />}
             </Grid>
+            </>)}
           </>
         )}
-      </DialogContent>
-      <DialogActions sx={{ px: 3, pb: 2 }}>
+      </Box>
+      <Box sx={{ px: 3, py: 2, borderTop: '1px solid', borderColor: 'divider', display: 'flex', justifyContent: 'flex-end', gap: 1 }}>
         {editing ? (
           <>
             <Button onClick={() => setEditing(false)} disabled={saving}>Cancel</Button>
@@ -604,7 +626,7 @@ export const StudentProfileDialog = ({ open, row, onClose, onUpdated, batches: b
         ) : (
           <Button onClick={onClose}>Close</Button>
         )}
-      </DialogActions>
+      </Box>
 
       {/* Edit enrolment dialog */}
       <EnrolmentEditDialog
@@ -641,6 +663,6 @@ export const StudentProfileDialog = ({ open, row, onClose, onUpdated, batches: b
           </Button>
         </DialogActions>
       </Dialog>
-    </Dialog>
+    </Drawer>
   );
 };

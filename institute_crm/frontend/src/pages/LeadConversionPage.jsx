@@ -200,16 +200,23 @@ export const LeadConversionPage = () => {
                   setOpenConvert(true);
                 }}
                 onStageChange={async (l, newStage) => {
-                  try { await api.patch(`/crm/leads/${l.id}/`, { stage: newStage }); } catch { console.warn('Stage update fallback'); }
+                  try {
+                    await api.patch(`/crm/leads/${l.id}/`, { stage: newStage });
+                  } catch (err) {
+                    setToast({ open: true, message: err?.detail || err?.message || `Could not move ${l.name} to "${newStage}".`, severity: 'error' });
+                    return;
+                  }
                   setLeads(prev => prev.filter(x => x.id !== l.id));
                   setToast({ open: true, message: `Moved ${l.name} to stage "${newStage}"`, severity: 'info' });
                 }}
                 onAssignBatch={async (l, batchId) => {
                   try {
-                    await api.patch(`/crm/leads/${l.id}/`, { batch: batchId });
+                    await api.patch(`/crm/leads/${l.id}/`, { batch: batchId || null });
                     setLeads(prev => prev.map(x => x.id === l.id ? { ...x, batch_id: batchId } : x));
                     fetchLeads();
-                  } catch (e) { console.warn('Batch assignment fallback:', e); }
+                  } catch (e) {
+                    setToast({ open: true, message: e?.detail || e?.message || `Could not assign a batch for ${l.name}.`, severity: 'error' });
+                  }
                 }}
               />
             </Grid>

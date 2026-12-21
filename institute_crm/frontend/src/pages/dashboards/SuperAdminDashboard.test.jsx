@@ -11,7 +11,7 @@ vi.mock('chart.js', () => ({
 }));
 vi.mock('@mui/icons-material', () => ({
   People: () => null, School: () => null, AttachMoney: () => null,
-  TrendingUp: () => null, Group: () => null, ArrowUpward: () => null,
+  TrendingUp: () => null, Group: () => null, ArrowUpward: () => null, Business: () => null,
 }));
 
 const apiGet = vi.fn();

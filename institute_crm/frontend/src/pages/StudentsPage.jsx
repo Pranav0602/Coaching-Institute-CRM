@@ -3,7 +3,7 @@ import {
   Avatar, Box, Button, Card, Chip, CircularProgress, Dialog, DialogActions,
   DialogContent, DialogTitle, Grid, IconButton, MenuItem,
   Paper, Snackbar, Alert, Stack, Table, TableBody, TableCell, TableContainer,
-  TableHead, TablePagination, TableRow, TextField, Tooltip, Typography,
+  TableHead, TablePagination, TableRow, TableSortLabel, TextField, Tooltip, Typography,
 } from '@mui/material';
 import Visibility from '@mui/icons-material/Visibility';
 import Refresh from '@mui/icons-material/Refresh';
@@ -271,7 +271,42 @@ export const StudentsPage = () => {
     }
   }, [searchParams, setSearchParams]);
 
-  const filteredRows = rows; // server-side filtering; no client re-filter
+  // Command palette deep-link: /students?search=<reg no | name>
+  useEffect(() => {
+    const term = searchParams.get('search');
+    if (term) {
+      setSearchInput(term);
+      const next = new URLSearchParams(searchParams);
+      next.delete('search');
+      setSearchParams(next, { replace: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams]);
+
+  const [sort, setSort] = useState({ key: null, direction: 'asc' });
+  const toggleSort = (key) => {
+    setSort((prev) => (
+      prev.key === key
+        ? { key, direction: prev.direction === 'asc' ? 'desc' : 'asc' }
+        : { key, direction: 'asc' }
+    ));
+  };
+
+  // Server-side filtering/pagination; sorting applies to the visible page.
+  const filteredRows = useMemo(() => {
+    if (!sort.key) return rows;
+    const factor = sort.direction === 'asc' ? 1 : -1;
+    return [...rows].sort((a, b) => {
+      const av = a[sort.key] ?? '';
+      const bv = b[sort.key] ?? '';
+      const aTime = Date.parse(av);
+      const bTime = Date.parse(bv);
+      if (!Number.isNaN(aTime) && !Number.isNaN(bTime) && /^\d{4}-\d{2}/.test(String(av))) {
+        return factor * (aTime - bTime);
+      }
+      return factor * String(av).localeCompare(String(bv), undefined, { numeric: true, sensitivity: 'base' });
+    });
+  }, [rows, sort]);
 
   const metricCards = [...metrics, { label: 'Batches', value: batches.length }];
 
@@ -365,11 +400,16 @@ export const StudentsPage = () => {
 
   return (
     <Box>
-      <PageHeader title="Students Directory" subtitle="Search, filter and open complete student profiles across your branch." />
-      <Stack direction="row" spacing={1.5} sx={{ mb: 2, flexWrap: 'wrap' }}>
-        <Button variant="contained" startIcon={<PersonAdd />} onClick={() => setShowAdd(true)}>Add New Student</Button>
-        <Button variant="outlined" startIcon={<Refresh />} onClick={fetchData} disabled={loading}>Refresh</Button>
-      </Stack>
+      <PageHeader
+        title="Students Directory"
+        subtitle="Search, filter and open complete student profiles across your branch."
+        actions={(
+          <Stack direction="row" spacing={1.5} flexWrap="wrap">
+            <Button variant="outlined" startIcon={<Refresh />} onClick={fetchData} disabled={loading}>Refresh</Button>
+            <Button variant="contained" startIcon={<PersonAdd />} onClick={() => setShowAdd(true)}>Add New Student</Button>
+          </Stack>
+        )}
+      />
 
       {error && (
         <Card sx={{ mb: 2, p: 2, borderLeft: '4px solid', borderLeftColor: 'error.main' }}>
@@ -410,14 +450,27 @@ export const StudentsPage = () => {
               {filterBatches.map((b) => <MenuItem key={b.id} value={b.id}>{b.name}</MenuItem>)}
             </TextField>
           </Grid>
-          <Grid item xs={6} sm={3} md={2}>
-            <TextField select fullWidth size="small" label="Status" value={filters.status} onChange={(e) => setFilters({ ...filters, status: e.target.value })}>
-              <MenuItem value="">All</MenuItem>
-              <MenuItem value="ACTIVE">Active</MenuItem>
-              <MenuItem value="INACTIVE">Inactive</MenuItem>
-            </TextField>
-          </Grid>
         </Grid>
+        <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mt: 1.5 }} aria-label="Quick status filter">
+          {[
+            { value: 'ALL', label: 'All', patch: { status: '', admission_status: '' } },
+            { value: 'ACTIVE', label: 'Active', patch: { status: 'ACTIVE', admission_status: '' } },
+            { value: 'INACTIVE', label: 'Inactive', patch: { status: 'INACTIVE', admission_status: '' } },
+            { value: 'CANCELLED', label: 'Cancelled', patch: { status: '', admission_status: 'CANCELLED' } },
+          ].map((pill) => {
+            const current = filters.admission_status === 'CANCELLED' ? 'CANCELLED' : (filters.status || 'ALL');
+            const selected = current === pill.value;
+            return (
+              <Chip
+                key={pill.value}
+                label={pill.label}
+                color={selected ? 'primary' : 'default'}
+                variant={selected ? 'filled' : 'outlined'}
+                onClick={() => setFilters((prev) => ({ ...prev, ...pill.patch }))}
+              />
+            );
+          })}
+        </Stack>
         {(filters.search || searchInput || (!isSuperAdmin && selectedBranches.length > (isReceptionDesk ? 1 : 0)) || filters.course || filters.batch || filters.status || filters.admission_status) && (
           <Box sx={{ mt: 1 }}><Button size="small" onClick={clearFilters}>Clear filters</Button></Box>
         )}
@@ -432,18 +485,47 @@ export const StudentsPage = () => {
           <Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}><CircularProgress /></Box>
         ) : (
           <TableContainer sx={{ overflowX: 'auto' }}>
-            <Table size="small">
+            <Table size="small" stickyHeader>
               <TableHead>
                 <TableRow>
-                  <TableCell sx={{ fontWeight: 700 }}>BRANCH</TableCell>
-                  <TableCell sx={{ fontWeight: 700 }}>REG NO</TableCell>
-                  <TableCell sx={{ fontWeight: 700 }}>STUDENT NAME</TableCell>
-                  <TableCell sx={{ fontWeight: 700 }}>MOB.NO</TableCell>
-                  <TableCell sx={{ fontWeight: 700 }}>COURSE</TableCell>
-                  <TableCell sx={{ fontWeight: 700 }}>SOFTWARES</TableCell>
-                  <TableCell sx={{ fontWeight: 700, display: { xs: 'none', sm: 'table-cell' } }}>Admission Date</TableCell>
-                  <TableCell sx={{ fontWeight: 700 }}>Status</TableCell>
-                  <TableCell align="right" sx={{ fontWeight: 700 }}>{canManageAdmissions ? 'Actions' : 'View'}</TableCell>
+                  <TableCell sx={{ fontWeight: 700, bgcolor: 'background.paper' }}>BRANCH</TableCell>
+                  {[
+                    { key: 'reg_no', label: 'REG NO' },
+                    { key: 'full_name', label: 'STUDENT NAME' },
+                  ].map((col) => (
+                    <TableCell
+                      key={col.key}
+                      sx={{ fontWeight: 700, bgcolor: 'background.paper' }}
+                      sortDirection={sort.key === col.key ? (sort.direction === 'asc' ? 'asc' : 'desc') : false}
+                      aria-sort={sort.key === col.key ? (sort.direction === 'asc' ? 'ascending' : 'descending') : undefined}
+                    >
+                      <TableSortLabel active={sort.key === col.key} direction={sort.key === col.key ? sort.direction : 'asc'} onClick={() => toggleSort(col.key)}>
+                        {col.label}
+                      </TableSortLabel>
+                    </TableCell>
+                  ))}
+                  <TableCell sx={{ fontWeight: 700, bgcolor: 'background.paper' }}>MOB.NO</TableCell>
+                  <TableCell
+                    sx={{ fontWeight: 700, bgcolor: 'background.paper' }}
+                    sortDirection={sort.key === 'course_title' ? (sort.direction === 'asc' ? 'asc' : 'desc') : false}
+                    aria-sort={sort.key === 'course_title' ? (sort.direction === 'asc' ? 'ascending' : 'descending') : undefined}
+                  >
+                    <TableSortLabel active={sort.key === 'course_title'} direction={sort.key === 'course_title' ? sort.direction : 'asc'} onClick={() => toggleSort('course_title')}>
+                      COURSE
+                    </TableSortLabel>
+                  </TableCell>
+                  <TableCell sx={{ fontWeight: 700, bgcolor: 'background.paper' }}>SOFTWARES</TableCell>
+                  <TableCell
+                    sx={{ fontWeight: 700, bgcolor: 'background.paper', display: { xs: 'none', sm: 'table-cell' } }}
+                    sortDirection={sort.key === 'admission_date' ? (sort.direction === 'asc' ? 'asc' : 'desc') : false}
+                    aria-sort={sort.key === 'admission_date' ? (sort.direction === 'asc' ? 'ascending' : 'descending') : undefined}
+                  >
+                    <TableSortLabel active={sort.key === 'admission_date'} direction={sort.key === 'admission_date' ? sort.direction : 'asc'} onClick={() => toggleSort('admission_date')}>
+                      Admission Date
+                    </TableSortLabel>
+                  </TableCell>
+                  <TableCell sx={{ fontWeight: 700, bgcolor: 'background.paper' }}>Status</TableCell>
+                  <TableCell align="right" sx={{ fontWeight: 700, bgcolor: 'background.paper' }}>{canManageAdmissions ? 'Actions' : 'View'}</TableCell>
                 </TableRow>
               </TableHead>
               <TableBody>

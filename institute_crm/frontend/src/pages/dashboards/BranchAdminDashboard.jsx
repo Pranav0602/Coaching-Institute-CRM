@@ -1,18 +1,19 @@
 import React, { useState, useEffect } from 'react';
-import { 
-  Grid, Card, CardContent, Typography, Box, Chip, Table, TableBody, 
-  TableCell, TableHead, TableRow, Button, Stack
+import {
+  Grid, Card, CardContent, Typography, Box, Chip, Table, TableBody,
+  TableCell, TableHead, TableRow, Button, Stack, Skeleton
 } from '@mui/material';
 import { Refresh, HowToReg } from '@mui/icons-material';
 import api, { unwrapList } from '../../services/api';
 import { Alert } from '@mui/material';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 
 const money = (value) => `₹${Number(value || 0).toLocaleString('en-IN')}`;
 const DAY_KEYS = ['SUNDAY', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY'];
 
 export const BranchAdminDashboard = () => {
+  const navigate = useNavigate();
   const { user } = useAuth() || {};
   const [students, setStudents] = useState([]);
   const [admissions, setAdmissions] = useState([]);
@@ -82,6 +83,8 @@ export const BranchAdminDashboard = () => {
     .filter((payment) => String(payment.payment_date || payment.created_at || '').slice(0, 7) === currentMonth)
     .reduce((sum, payment) => sum + Number(payment.amount || payment.payment?.amount || 0), 0);
   const branchName = user?.branch_name || user?.branch_code || 'Assigned branch';
+  const unassignedBatchCount = students.filter((s) => !s.batch_name && !s.batch).length;
+  const kpiCardSx = { cursor: 'pointer', height: '100%', '&:hover': { borderColor: 'primary.main' } };
 
   return (
     <Box>
@@ -96,39 +99,49 @@ export const BranchAdminDashboard = () => {
       </Box>
       {error && <Alert severity="warning" sx={{ mb: 2 }} action={<Button size="small" onClick={fetchBranchData}>Retry</Button>}>{error} Check that the API is running at {import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000/api/v1'}.</Alert>}
 
+      {!loading && unassignedBatchCount > 0 && (
+        <Alert
+          severity="warning"
+          sx={{ mb: 3 }}
+          action={<Button color="inherit" size="small" component={Link} to="/students">Review students</Button>}
+        >
+          {unassignedBatchCount} admitted student(s) at {branchName} have no batch assigned yet.
+        </Alert>
+      )}
+
       <Grid container spacing={2.5} sx={{ mb: 4 }}>
         <Grid item xs={12} sm={6} md={3}>
-          <Card>
+          <Card sx={kpiCardSx} onClick={() => navigate('/students')}>
             <CardContent>
               <Typography color="text.secondary" variant="body2" sx={{ fontWeight: 600 }}>Branch Active Students</Typography>
-              <Typography variant="h4" sx={{ fontWeight: 800 }}>{loading ? '—' : students.length}</Typography>
+              {loading ? <Skeleton variant="text" width="60%" height={48} /> : <Typography variant="h4" sx={{ fontWeight: 800 }}>{students.length}</Typography>}
               <Typography variant="caption" color="success.main">{students.length ? 'Admitted & Active' : 'No students yet'}</Typography>
             </CardContent>
           </Card>
         </Grid>
         <Grid item xs={12} sm={6} md={3}>
-          <Card>
+          <Card sx={kpiCardSx} onClick={() => navigate('/batches')}>
             <CardContent>
               <Typography color="text.secondary" variant="body2" sx={{ fontWeight: 600 }}>Active Batches</Typography>
-              <Typography variant="h4" sx={{ fontWeight: 800 }}>{loading ? '—' : batches.filter((batch) => !batch.is_deleted).length}</Typography>
+              {loading ? <Skeleton variant="text" width="60%" height={48} /> : <Typography variant="h4" sx={{ fontWeight: 800 }}>{batches.filter((batch) => !batch.is_deleted).length}</Typography>}
               <Typography variant="caption" color="text.secondary">{batches.length ? 'Currently available cohorts' : 'No active batches'}</Typography>
             </CardContent>
           </Card>
         </Grid>
         <Grid item xs={12} sm={6} md={3}>
-          <Card>
+          <Card sx={kpiCardSx} onClick={() => navigate('/teachers')}>
             <CardContent>
               <Typography color="text.secondary" variant="body2" sx={{ fontWeight: 600 }}>Branch Teachers</Typography>
-              <Typography variant="h4" sx={{ fontWeight: 800 }}>{loading ? '—' : teachers.length}</Typography>
+              {loading ? <Skeleton variant="text" width="60%" height={48} /> : <Typography variant="h4" sx={{ fontWeight: 800 }}>{teachers.length}</Typography>}
               <Typography variant="caption" color="text.secondary">{teachers.length ? 'Active teaching staff' : 'No teachers recorded'}</Typography>
             </CardContent>
           </Card>
         </Grid>
         <Grid item xs={12} sm={6} md={3}>
-          <Card>
+          <Card sx={kpiCardSx} onClick={() => navigate('/finance')}>
             <CardContent>
               <Typography color="text.secondary" variant="body2" sx={{ fontWeight: 600 }}>Monthly Collection</Typography>
-              <Typography variant="h4" sx={{ fontWeight: 800 }}>{money(monthlyCollection)}</Typography>
+              {loading ? <Skeleton variant="text" width="70%" height={48} /> : <Typography variant="h4" sx={{ fontWeight: 800 }}>{money(monthlyCollection)}</Typography>}
               <Typography variant="caption" color="text.secondary">{payments.length ? 'Recorded payments this month' : 'No payments recorded'}</Typography>
             </CardContent>
           </Card>

@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { vi, describe, it, expect, beforeEach } from 'vitest';
 
 const { useAuthMock, apiMock } = vi.hoisted(() => ({
@@ -54,7 +54,8 @@ describe('StudentProfileDialog Placement section', () => {
 
   it('shows placement section with status, links, skills, placed details', () => {
     render(<StudentProfileDialog open row={row} onClose={() => {}} onUpdated={() => {}} />);
-    expect(screen.getByText('Placement')).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', { name: /^Placement$/i }));
+    expect(screen.getAllByText('Placement').length).toBeGreaterThan(0);
     expect(screen.getByText('PLACED')).toBeTruthy();
     expect(screen.getAllByText('Resume').length).toBeGreaterThan(0);
     expect(screen.getAllByText('LinkedIn').length).toBeGreaterThan(0);
@@ -71,6 +72,7 @@ describe('StudentProfileDialog Placement section', () => {
 
   it('HR can edit placement', () => {
     render(<StudentProfileDialog open row={row} onClose={() => {}} onUpdated={() => {}} />);
+    fireEvent.click(screen.getByRole('tab', { name: /^Placement$/i }));
     expect(screen.getByRole('button', { name: /Edit placement/i })).toBeTruthy();
   });
 });

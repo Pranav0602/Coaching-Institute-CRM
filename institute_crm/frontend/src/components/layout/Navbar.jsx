@@ -7,12 +7,13 @@ import {
 } from '@mui/material';
 import {
   Menu as MenuIcon, Brightness4, Brightness7, Notifications,
-  ExitToApp, Person, Send, Business
+  ExitToApp, Person, Send, Business, Search as SearchIcon, Add as AddIcon
 } from '@mui/icons-material';
 import { useAuth, ROLES } from '../../context/AuthContext';
 import { useBranch } from '../../context/BranchContext';
 import api, { unwrapList, unwrapData } from '../../services/api';
 import { SendBatchNotificationModal } from '../notifications/SendBatchNotificationModal';
+import { CommandPalette, QUICK_ACTIONS } from './CommandPalette';
 
 const timeAgo = (iso) => {
   if (!iso) return '';
@@ -33,14 +34,26 @@ export const Navbar = ({ onToggleSidebar }) => {
   const [unreadCount, setUnreadCount] = useState(0);
   const [loadingNotifs, setLoadingNotifs] = useState(false);
   const [sendOpen, setSendOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [quickAnchor, setQuickAnchor] = useState(null);
   const navigate = useNavigate();
+
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen(true);
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const canSend = [ROLES.SUPER_ADMIN, ROLES.BRANCH_ADMIN, ROLES.TEACHER].includes(activeRole);
   const isSuperAdmin = activeRole === ROLES.SUPER_ADMIN;
   const {
     branches,
     selectedBranchId,
-    selectedBranch,
     setSelectedBranchId,
     loading: branchesLoading,
   } = useBranch() || {};
@@ -124,7 +137,7 @@ export const Navbar = ({ onToggleSidebar }) => {
   const notifOpen = Boolean(notifAnchor);
 
   return (
-    <AppBar position="sticky" elevation={0} sx={{ borderBottom: '1px solid rgba(255,255,255,0.08)', backdropFilter: 'blur(10px)', backgroundColor: 'background.paper' }}>
+    <AppBar position="sticky" elevation={0} sx={{ borderBottom: '1px solid', borderColor: 'divider', backdropFilter: 'blur(10px)', backgroundColor: 'background.paper' }}>
       <Toolbar sx={{ justifyContent: 'space-between' }}>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
           <IconButton edge="start" onClick={onToggleSidebar} color="inherit">
@@ -169,19 +182,48 @@ export const Navbar = ({ onToggleSidebar }) => {
           ) : (
             <Chip label={user?.branch_name || "Main Branch"} color="primary" variant="outlined" size="small" sx={{ borderRadius: 2, ml: 1 }} />
           )}
-          {isSuperAdmin && selectedBranch && (
-            <Chip
-              icon={<Business />}
-              label={`Branch: ${selectedBranch.name}`}
-              color="primary"
-              variant="outlined"
-              size="small"
-              sx={{ borderRadius: 2, display: { xs: 'none', md: 'inline-flex' } }}
-            />
-          )}
         </Box>
 
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
+          <Button
+            variant="outlined"
+            size="small"
+            startIcon={<SearchIcon />}
+            onClick={() => setPaletteOpen(true)}
+            sx={{ display: { xs: 'none', sm: 'inline-flex' }, color: 'text.secondary', borderColor: 'divider', textTransform: 'none' }}
+          >
+            Search…
+            <Box component="span" sx={{ ml: 1.5, fontSize: '0.7rem', color: 'text.secondary' }}>Ctrl K</Box>
+          </Button>
+          <IconButton
+            color="inherit"
+            aria-label="Search"
+            onClick={() => setPaletteOpen(true)}
+            sx={{ display: { xs: 'inline-flex', sm: 'none' } }}
+          >
+            <SearchIcon />
+          </IconButton>
+
+          <Button
+            variant="contained"
+            size="small"
+            startIcon={<AddIcon />}
+            onClick={(e) => setQuickAnchor(e.currentTarget)}
+            sx={{ display: { xs: 'none', sm: 'inline-flex' } }}
+          >
+            Quick Create
+          </Button>
+          <Menu anchorEl={quickAnchor} open={Boolean(quickAnchor)} onClose={() => setQuickAnchor(null)} sx={{ mt: 1 }}>
+            {QUICK_ACTIONS.filter((a) => !a.roles || a.roles.includes(activeRole)).map((a) => (
+              <MenuItem
+                key={a.label}
+                onClick={() => { setQuickAnchor(null); navigate(a.path); }}
+              >
+                {a.label}
+              </MenuItem>
+            ))}
+          </Menu>
+
           <Tooltip title="Toggle Dark/Light Mode">
             <IconButton onClick={toggleTheme} color="inherit">
               {themeMode === 'dark' ? <Brightness7 /> : <Brightness4 />}
@@ -305,6 +347,7 @@ export const Navbar = ({ onToggleSidebar }) => {
         onClose={() => setSendOpen(false)}
         onSent={fetchNotifications}
       />
+      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
     </AppBar>
   );
 };

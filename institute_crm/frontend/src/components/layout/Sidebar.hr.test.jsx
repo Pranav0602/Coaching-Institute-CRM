@@ -33,6 +33,7 @@ describe('Sidebar HR + placement items', () => {
   it('Student sidebar shows Placements', () => {
     useAuthMock.mockReturnValue({ activeRole: ROLES.STUDENT });
     render(<MemoryRouter><Sidebar open onClose={() => {}} /></MemoryRouter>);
-    expect(screen.getByText('Placements')).toBeTruthy();
+    // 'Placements' is now also a section heading, so query the nav link itself.
+    expect(screen.getByRole('link', { name: 'Placements' }).getAttribute('href')).toBe('/placements');
   });
 });

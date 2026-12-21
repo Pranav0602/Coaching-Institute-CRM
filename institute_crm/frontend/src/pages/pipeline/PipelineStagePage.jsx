@@ -7,7 +7,7 @@ import {
 import { Refresh, CheckCircle } from '@mui/icons-material';
 import { useParams } from 'react-router-dom';
 import api from '../../services/api';
-import { PIPELINE_STAGES, STAGE_COLORS, STAGE_DESCRIPTIONS } from '../../constants/pipeline';
+import { PIPELINE_STAGES, STAGE_COLORS, STAGE_DESCRIPTIONS, normalizeStage } from '../../constants/pipeline';
 import { LeadCard } from '../../components/leads/LeadCard';
 import { useBranch } from '../../context/BranchContext';
 
@@ -89,34 +89,51 @@ export const PipelineStagePage = () => {
     }
   };
 
+  // Failed mutations surface an error and keep the card in place - never
+  // remove cards or claim success from a catch block.
   const handleStageChange = async (lead, newStage) => {
+    const normalized = normalizeStage(newStage);
     try {
-      await api.patch(`/crm/leads/${lead.id}/`, { stage: newStage });
-    } catch {
-      console.warn('API stage update fallback');
+      await api.patch(`/crm/leads/${lead.id}/`, { stage: normalized });
+    } catch (err) {
+      setToast({ open: true, message: err?.detail || err?.message || `Could not move ${lead.name} to "${normalized}".`, severity: 'error' });
+      return;
     }
     setLeads(prev => prev.filter(l => l.id !== lead.id));
-    setToast({ open: true, message: `Moved ${lead.name} to stage "${newStage}"`, severity: 'info' });
+    setToast({
+      open: true,
+      message: `Moved ${lead.name} to stage "${normalized}"`,
+      severity: 'info',
+      actionLabel: 'Undo',
+      onAction: async () => {
+        try {
+          await api.patch(`/crm/leads/${lead.id}/`, { stage: decodedStage });
+          fetchLeads();
+        } catch (err) {
+          setToast({ open: true, message: err?.detail || err?.message || 'Could not undo the move.', severity: 'error' });
+        }
+      },
+    });
   };
 
   const handleAssignBatch = async (lead, batchId) => {
     try {
-      await api.patch(`/crm/leads/${lead.id}/`, { batch: batchId });
+      await api.patch(`/crm/leads/${lead.id}/`, { batch: batchId || null });
       setLeads(prev => prev.map(l => l.id === lead.id ? { ...l, batch_id: batchId } : l));
       fetchLeads();
       setToast({ open: true, message: `Assigned batch for ${lead.name}`, severity: 'success' });
     } catch (e) {
-      console.warn('Batch assignment fallback:', e);
+      setToast({ open: true, message: e?.detail || e?.message || `Could not assign a batch for ${lead.name}.`, severity: 'error' });
     }
   };
 
   const handleConvertLead = async () => {
+    if (!selectedLead) return;
     try {
-      if (selectedLead) {
-        await api.post(`/crm/leads/${selectedLead.id}/convert/`, convertForm);
-      }
-    } catch {
-      console.log('Conversion simulation');
+      await api.post(`/crm/leads/${selectedLead.id}/convert/`, convertForm);
+    } catch (err) {
+      setToast({ open: true, message: err?.detail || err?.message || 'Conversion failed. Please retry.', severity: 'error' });
+      return;
     }
     setLeads(prev => prev.filter(l => l.id !== selectedLead.id));
     setOpenConvert(false);
@@ -222,11 +239,20 @@ export const PipelineStagePage = () => {
 
       <Snackbar
         open={toast.open}
-        autoHideDuration={4000}
+        autoHideDuration={toast.actionLabel ? 6000 : 4000}
         onClose={() => setToast({ ...toast, open: false })}
         anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
       >
-        <Alert onClose={() => setToast({ ...toast, open: false })} severity={toast.severity} sx={{ width: '100%' }}>
+        <Alert
+          onClose={() => setToast({ ...toast, open: false })}
+          severity={toast.severity}
+          sx={{ width: '100%' }}
+          action={toast.actionLabel ? (
+            <Button color="inherit" size="small" onClick={() => { toast.onAction?.(); setToast({ ...toast, open: false }); }}>
+              {toast.actionLabel}
+            </Button>
+          ) : undefined}
+        >
           {toast.message}
         </Alert>
       </Snackbar>
